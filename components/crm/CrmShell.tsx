@@ -394,7 +394,7 @@ function formatPath(pathname: string, language: DashboardLanguage) {
     .join(" / ");
 }
 
-export function CrmShell({ children }: { children: ReactNode }) {
+export function CrmShell({ children, marketingEnabled = false }: { children: ReactNode; marketingEnabled?: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
   const { language, setLanguage } = useDashboardLanguage();
@@ -456,6 +456,10 @@ export function CrmShell({ children }: { children: ReactNode }) {
         {mobile ? <button type="button" className={styles.icon} onClick={() => setSidebarOpen(false)} aria-label={copy.closeNavigation}><X size={18} /></button> : null}
       </div>
       <nav className={styles.nav} aria-label={copy.roles[session.role]}>
+        {marketingEnabled && session.role === "admin" ? <div className={styles.group}>
+          <div className={styles.groupLabel}>Marketing</div>
+          <Link href="/admin/marketing" onClick={() => setSidebarOpen(false)} className={styles.navLink} aria-current={isActive(pathname, "/admin/marketing") ? "page" : undefined}><Building2 aria-hidden /><span className={styles.navText}>Marketing proposals</span></Link>
+        </div> : null}
         {groups.map((group) => <div key={group.key} className={styles.group}>
           <div className={styles.groupLabel}>{copy.groups[group.key]}</div>
           {group.items.map((item) => {

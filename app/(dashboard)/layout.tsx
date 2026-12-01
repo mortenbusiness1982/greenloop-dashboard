@@ -5,7 +5,7 @@ import { CrmShell } from "@/components/crm/CrmShell";
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   return (
     <DashboardLanguageProvider>
-      <CrmShell>{children}</CrmShell>
+      <CrmShell marketingEnabled={process.env.MARKETING_DASHBOARD_ENABLED === "true"}>{children}</CrmShell>
     </DashboardLanguageProvider>
   );
 }

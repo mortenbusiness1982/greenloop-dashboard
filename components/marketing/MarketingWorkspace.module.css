@@ -1,0 +1,31 @@
+.root { min-width: 0; font-size: 14px; }
+.root h2 { font-size: 20px; font-weight: 600; margin: 8px 0; }
+.root h3 { font-size: 16px; font-weight: 600; margin: 8px 0 12px; }
+.root h4 { font-weight: 600; margin-top: 16px; }
+.root p { margin: 8px 0; line-height: 1.65; }
+.notice { padding: 14px 18px; background: #fff8e9; border: 1px solid #dfc795; border-radius: 8px; margin: 16px 0; }
+.toolbar { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; margin: 16px 0; }
+.root label { display: grid; gap: 5px; }
+.root button, .root select, .root input, .root textarea { border: 1px solid var(--gl-hairline); border-radius: 5px; padding: 8px 10px; background: var(--gl-paper); max-width: 100%; min-height: 40px; }
+.root button { cursor: pointer; }
+.root button:disabled { cursor: not-allowed; opacity: .55; }
+.root button:focus-visible, .root a:focus-visible, .root input:focus-visible, .root textarea:focus-visible { outline: 2px solid #44624c; outline-offset: 3px; }
+.split { display: grid; grid-template-columns: 280px minmax(0,1fr); gap: 18px; align-items: start; }
+.list, .detail { background: var(--gl-paper); border: 1px solid var(--gl-hairline); border-radius: 8px; padding: 18px; min-width: 0; overflow-wrap: anywhere; }
+.list button { display: grid; gap: 6px; width: 100%; text-align: left; border: 0; border-radius: 0; border-top: 1px solid var(--gl-hairline); padding: 16px 10px; }
+.list button[aria-pressed=true] { background: #edf4e9; box-shadow: inset 3px 0 #44624c; }
+.list small, .facts dt { font-size: 12px; color: var(--gl-ink-muted); }
+.detail section { border-top: 1px solid var(--gl-hairline); padding-top: 18px; margin-top: 18px; }
+.facts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin: 16px 0; }
+.facts dd { margin: 5px 0; white-space: pre-line; }
+.gate { display: block; }
+.email { white-space: pre-wrap; padding: 16px; border-radius: 6px; background: var(--gl-bg-cream); }
+.evidence { margin: 12px 0; }
+.root ul, .root ol { padding-left: 20px; list-style: decimal; line-height: 1.8; }
+.root details { margin: 10px 0; }
+.root summary { cursor: pointer; }
+.root code { font-size: 12px; overflow-wrap: anywhere; }
+.root a { text-decoration: underline; color: #315c40; }
+.badge { display: inline-block; padding: 5px 9px; border-radius: 5px; font-size: 11px; background: #edf4e9; color: #44624c; }
+@media(max-width: 900px) { .split { grid-template-columns: 1fr; } }
+@media(max-width: 600px) { .facts { grid-template-columns: 1fr; } .detail,.list { padding: 12px; } }
