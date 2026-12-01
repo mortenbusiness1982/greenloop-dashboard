@@ -456,18 +456,21 @@ export function CrmShell({ children, marketingEnabled = false }: { children: Rea
         {mobile ? <button type="button" className={styles.icon} onClick={() => setSidebarOpen(false)} aria-label={copy.closeNavigation}><X size={18} /></button> : null}
       </div>
       <nav className={styles.nav} aria-label={copy.roles[session.role]}>
-        {marketingEnabled && session.role === "admin" ? <div className={styles.group}>
-          <div className={styles.groupLabel}>Marketing</div>
-          <Link href="/admin/marketing" onClick={() => setSidebarOpen(false)} className={styles.navLink} aria-current={isActive(pathname, "/admin/marketing") ? "page" : undefined}><Building2 aria-hidden /><span className={styles.navText}>Marketing proposals</span></Link>
-        </div> : null}
         {groups.map((group) => <div key={group.key} className={styles.group}>
           <div className={styles.groupLabel}>{copy.groups[group.key]}</div>
           {group.items.map((item) => {
             const active = isActive(pathname, item.href) && !groups.some((candidate) => candidate.items.some((other) => other.href.length > item.href.length && isActive(pathname, other.href)));
             const Icon = item.icon;
-            return <Link key={item.href} href={item.href} onClick={() => setSidebarOpen(false)} className={styles.navLink} aria-current={active ? "page" : undefined} title={copy.items[item.key]}>
+            const link = <Link key={item.href} href={item.href} onClick={() => setSidebarOpen(false)} className={styles.navLink} aria-current={active ? "page" : undefined} title={copy.items[item.key]}>
               <Icon aria-hidden /><span className={styles.navText}>{copy.items[item.key]}</span>
             </Link>;
+            if (item.key !== "outreach" || !marketingEnabled || session.role !== "admin") return link;
+            return <div key={item.href} role="group" aria-label={copy.items.outreach}>
+              {link}
+              <Link href="/admin/marketing" title="Marketing" onClick={() => setSidebarOpen(false)} className={`${styles.navLink} ${styles.childLink}`} aria-current={isActive(pathname, "/admin/marketing") ? "page" : undefined}>
+                <Building2 aria-hidden /><span className={styles.navText}>Marketing</span>
+              </Link>
+            </div>;
           })}
         </div>)}
       </nav>

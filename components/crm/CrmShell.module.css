@@ -12,6 +12,7 @@
 .navLink:hover { background: var(--gl-card-cream); }
 .navLink[aria-current] { background: var(--gl-green-soft); color: var(--gl-green-deep); font-weight: 600; }
 .navLink svg { width: 16px; height: 16px; flex-shrink: 0; }
+.childLink { margin-inline-start: 16px; }
 .account { display: flex; align-items: center; gap: 8px; padding: 10px; border-top: 1px solid var(--gl-hairline); font-size: 12px; }
 .avatar { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: 50%; color: white; background: var(--gl-green-deep); font-weight: 600; }
 .identity { min-width: 0; flex: 1; }
@@ -39,6 +40,7 @@
   .desktop .brandText, .desktop .groupLabel, .desktop .navText, .desktop .identity, .desktop .avatar { display: none; }
   .desktop .nav { padding: 8px; }
   .desktop .navLink { justify-content: center; min-height: 40px; }
+  .desktop .childLink { margin-inline-start: 0; }
   .desktop .group { margin-bottom: 8px; }
   .desktop .account { justify-content: center; padding: 8px; }
 }
