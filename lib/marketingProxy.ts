@@ -1,7 +1,7 @@
 // Fixed upstream + allowlisted operations. All Marketing authorization stays in
 // the dedicated API; this proxy forwards only the user's existing bearer token.
 const uuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
-const readRoute = new RegExp(`^(capabilities|proposals|proposals/${uuid}(?:/revisions/[1-9][0-9]*(?:/(?:pdf|contact))?)?)$`);
+const readRoute = new RegExp(`^(capabilities|proposals|proposals/${uuid}(?:/history|/revisions/[1-9][0-9]*(?:/(?:pdf|contact))?)?)$`);
 const ownerRoute = new RegExp(`^proposals/${uuid}/owner-reviews$`);
 const privateHeaders = { 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff' };
 function error(status:number, message:string) { return Response.json({error:message},{status,headers:privateHeaders}); }
@@ -20,7 +20,10 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
   } catch { return error(503,'Marketing API origin is not configured'); }
   const incoming = new URL(request.url), target = new URL(`/marketing/v1/${route}`,origin);
   for (const [key,value] of incoming.searchParams) {
-    if (route !== 'proposals' || !['limit','offset'].includes(key) || !/^\d{1,8}$/.test(value) || target.searchParams.has(key)) return error(400,'Invalid query');
+    const history=route.endsWith('/history');
+    if ((route !== 'proposals' && !history) || !['limit','offset'].includes(key) || !/^(0|[1-9]\d{0,9})$/.test(value) || target.searchParams.has(key)) return error(400,'Invalid query');
+    const max=key==='limit'?(history?20:100):(history?2147483647:100000);
+    if(Number(value)>max || (key==='limit' && Number(value)<1))return error(400,'Invalid query');
     target.searchParams.set(key,value);
   }
   let body:string | undefined;
@@ -37,7 +40,7 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
     } catch { return error(400,'Invalid JSON'); }
   }
   try {
-    const response = await (options.fetcher || fetch)(target,{method,headers:{Authorization:authorization,...(body ? {'Content-Type':'application/json'} : {})},body,cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(15000)});
+    const response = await (options.fetcher || fetch)(target,{method,headers:{Authorization:authorization,...(body ? {'Content-Type':'application/json'} : {})},body,cache:'no-store',redirect:'manual',signal:AbortSignal.any([request.signal,AbortSignal.timeout(15000)])});
     if(response.status >= 300 && response.status < 400) return error(502,'Unexpected API redirect');
     const isPdf = route.endsWith('/pdf') && response.ok;
     const type = response.headers.get('content-type') || '';

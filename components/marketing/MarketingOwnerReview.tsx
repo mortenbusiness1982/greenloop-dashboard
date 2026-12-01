@@ -1,9 +1,11 @@
 'use client';
-import { useState } from 'react';
+import { useLayoutEffect,useRef,useState } from 'react';
 import { marketingRequest } from '@/lib/marketingApi';
 import styles from './MarketingWorkspace.module.css';
 export type OwnerReviewContext = {proposal_id:string;revision:number;content_sha256:string;state_version:number;mike_verdict:string|null;owner_review_status:string};
-export default function MarketingOwnerReview({context,allowed,current,onSaved}:{context:OwnerReviewContext;allowed:boolean;current:boolean;onSaved:()=>Promise<void>}) {
+export default function MarketingOwnerReview({token,context,allowed,current,onSaved}:{token:string;context:OwnerReviewContext;allowed:boolean;current:boolean;onSaved:()=>void}) {
+  const pending=useRef<AbortController|null>(null);
+  useLayoutEffect(()=>()=>pending.current?.abort(),[]);
   const [decision,setDecision]=useState('REQUEST_CHANGES');
   const [comments,setComments]=useState('');
   const [confirm,setConfirm]=useState(false);
@@ -19,17 +21,18 @@ export default function MarketingOwnerReview({context,allowed,current,onSaved}:{
     <form onSubmit={async event=>{
       event.preventDefault(); if(busy || uncertain || !comments.trim() || (decision==='APPROVE' && !canApprove)) return;
       if(!confirm) {setConfirm(true);return;}
-      setBusy(true);setMessage('');
+      if(pending.current)return;
+      const controller=new AbortController();pending.current=controller;setBusy(true);setMessage('');
       const body={idempotency_key:crypto.randomUUID(),expected_state_version:context.state_version,revision:context.revision,content_sha256:context.content_sha256,decision,comments};
       try {
-        await marketingRequest(`proposals/${context.proposal_id}/owner-reviews`,{body});
-        setMessage('Owner decision saved. Reloading the authoritative state…');
-        await onSaved();setConfirm(false);setComments('');
+        await marketingRequest(token,`proposals/${context.proposal_id}/owner-reviews`,{body,signal:controller.signal});
+        if(!controller.signal.aborted)onSaved();
       } catch(error) {
+        if(controller.signal.aborted)return;
         const status=(error as {status?:number}).status;
         setMessage(status===409 ? 'This revision or review state changed. Refresh and inspect it before making a new decision.' : `${error instanceof Error ? error.message:'Decision failed'}. Refresh to reconcile the server state; no automatic retry was made.`);
         setUncertain(true);
-      } finally {setBusy(false);}
+      } finally {pending.current=null;if(!controller.signal.aborted)setBusy(false);}
     }}>
       <fieldset disabled={busy || uncertain}>
         <label>Decision<select aria-label="Decision" value={decision} onChange={e=>{setDecision(e.target.value);setConfirm(false);}}><option value="REQUEST_CHANGES">Request changes</option><option value="REJECT">Reject proposal</option><option value="APPROVE" disabled={!canApprove}>Approve for preparation only</option></select></label>
@@ -40,6 +43,6 @@ export default function MarketingOwnerReview({context,allowed,current,onSaved}:{
       </fieldset>
     </form>
     {message && <p role="status">{message}</p>}
-    {uncertain && <button type="button" onClick={async()=>{setBusy(true);try{await onSaved();setUncertain(false);setConfirm(false);setMessage('State refreshed. Inspect the current revision before making a decision.');}catch{setMessage('State refresh failed. Owner actions remain locked.');}finally{setBusy(false);}}} disabled={busy}>Refresh authoritative state</button>}
+    {uncertain && <button type="button" onClick={onSaved}>Refresh authoritative state</button>}
   </section>;
 }
