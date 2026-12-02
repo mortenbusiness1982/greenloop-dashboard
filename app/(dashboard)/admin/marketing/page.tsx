@@ -9,5 +9,5 @@ export default async function MarketingPage({searchParams}:{searchParams:Promise
   const revision=typeof query.revision==='string'&&/^[1-9][0-9]{0,5}$/.test(query.revision)?Number(query.revision):0;
   const ownerFiles=process.env.MARKETING_OWNER_DRAFTS_ENABLED==='true';
   const id=typeof query.ownerDraft==='string' && draftId.test(query.ownerDraft)?query.ownerDraft:'';
-  return <MarketingWorkspace initialProposal={proposal} initialRevision={revision} ownerFiles={ownerFiles} initialOwnerDraft={id}/>;
+  return <MarketingWorkspace agentDraftRead={process.env.MARKETING_AGENT_DRAFT_READ_ENABLED==='true'} initialProposal={proposal} initialRevision={revision} ownerFiles={ownerFiles} initialOwnerDraft={id}/>;
 }

@@ -7,13 +7,13 @@ const hash=s=>createHash('sha256').update(s).digest('hex');
 const pdf=Buffer.from('%PDF-1.4\n'+'x'.repeat(120)+'\n%%EOF');
 const packet={draft_id:id,company:'Fixture',title:'Private',email_text:'exact\r\n',email_sha256:hash('exact\r\n'),pdf_base64:pdf.toString('base64'),pdf_sha256:hash(pdf)};
 const receipt={draft_id:id,status:'drafted',send_authorized:false,email_sha256:packet.email_sha256,pdf_sha256:packet.pdf_sha256};
-async function run({method='POST',route='owner-drafts',query='',headers={},value=packet,raw,cap=true,flag=true,reply=receipt}={}) {
+async function run({method='POST',route='owner-drafts',query='',headers={},value=packet,raw,cap=true,flag=true,read=false,permissions,reply=receipt}={}) {
   const calls=[];
   const req=new Request(site+'/api/marketing/'+route+query,{method,headers:{authorization:'Bearer fixture',origin:site,'content-type':'application/json',...headers},body:method==='POST'?raw??JSON.stringify(value):undefined});
-  const response=await proxyMarketing(req,route.split('/'),{origin:'https://api.example.invalid',enabled:true,ownerFiles:flag,fetcher:async(url,init)=>{
+  const response=await proxyMarketing(req,route.split('/'),{origin:'https://api.example.invalid',enabled:true,ownerFiles:flag,agentDraftRead:read,fetcher:async(url,init)=>{
     assert.equal(url.origin,'https://api.example.invalid');assert.equal(init.headers.Authorization,'Bearer fixture');
     assert.equal(init.cache,'no-store');calls.push(url.pathname);
-    if(url.pathname.endsWith('/capabilities'))return Response.json({enabled:true,send_authorized:false,capabilities:cap?['marketing.owner.upload']:[]});
+    if(url.pathname.endsWith('/capabilities'))return Response.json({enabled:true,send_authorized:false,capabilities:permissions??(cap?['marketing.owner.upload']:[])});
     return Response.json(reply);
   }});
   assert.match(response.headers.get('cache-control'),/no-store/);
@@ -37,4 +37,12 @@ test('only exact draft responses cross the private BFF',async()=>{
   const detail={...receipt,company:packet.company,title:packet.title,email_text:packet.email_text,created_at:'2026-12-02T00:00:00Z'};
   assert.equal((await run({method:'GET',route:'owner-drafts/'+id,reply:detail})).status,200);
   assert.equal((await run({method:'GET',route:'owner-drafts/'+id,reply:{...detail,pdf_base64:packet.pdf_base64}})).status,502);
+});
+test('agent submissions have an owner read view without a browser write grant',async()=>{
+  const o={read:true,flag:false,permissions:['marketing.owner.drafts.read']};
+  assert.equal((await run({...o,method:'GET',reply:{items:[]}})).status,200);
+  assert.deepEqual(await run(o),{status:404,calls:[]});
+  assert.equal((await run({...o,method:'GET',permissions:[]})).status,403);
+  assert.equal((await run({...o,method:'GET',read:false})).status,404);
+  assert.deepEqual(await run({...o,route:'agent-drafts'}),{status:404,calls:[]});
 });

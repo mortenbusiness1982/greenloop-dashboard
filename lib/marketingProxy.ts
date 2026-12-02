@@ -6,7 +6,7 @@ const readRoute = new RegExp(`^(capabilities|proposals|proposals/${uuid}(?:/hist
 const ownerRoute = new RegExp(`^proposals/${uuid}/owner-reviews$`);
 const privateHeaders = { 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer' };
 function error(status:number, message:string) { return Response.json({error:message},{status,headers:privateHeaders}); }
-export async function proxyMarketing(request:Request, path:string[], options:{enabled:boolean;ownerFiles?:boolean;origin?:string;fetcher?:typeof fetch}) {
+export async function proxyMarketing(request:Request, path:string[], options:{enabled:boolean;ownerFiles?:boolean;agentDraftRead?:boolean;origin?:string;fetcher?:typeof fetch}) {
   if (!options.enabled) return error(404,'Not found');
   const method = request.method;
   const route = path.join('/');
@@ -15,7 +15,7 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
   if(files) {
     const collection=path.length===1;
     const record=(path.length===2 || (path.length===3 && path[2]==='pdf')) && draftId.test(path[1]);
-    if(!options.ownerFiles || !(method==='GET' && (collection || record) || method==='POST' && collection))return error(404,'Not found');
+    if(!(method==='GET' && (options.agentDraftRead || options.ownerFiles) && (collection || record) || method==='POST' && options.ownerFiles && collection))return error(404,'Not found');
   } else if (method === 'GET' ? !readRoute.test(route) : method === 'POST' ? !ownerRoute.test(route) : true) return error(404,'Not found');
   const authorization = request.headers.get('authorization');
   if (!authorization || !/^Bearer [A-Za-z0-9._~-]+$/.test(authorization)) return error(401,'Bearer authentication required');
@@ -58,7 +58,7 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
       const caps=await (options.fetcher||fetch)(new URL('/marketing/v1/capabilities',origin),{method:'GET',headers:{Authorization:authorization},cache:'no-store',redirect:'error',signal:AbortSignal.any([request.signal,AbortSignal.timeout(10000)])});
       if(!caps.ok)return error(caps.status===401?401:403,'Owner access required');
       const v=JSON.parse(new TextDecoder().decode(await boundedBytes(caps,16000)));
-      if(v?.enabled!==true || v.send_authorized!==false || !Array.isArray(v.capabilities) || !v.capabilities.includes('marketing.owner.upload'))return error(403,'Owner access required');
+      if(v?.enabled!==true || v.send_authorized!==false || !Array.isArray(v.capabilities) || !(options.ownerFiles && v.capabilities.includes('marketing.owner.upload') || method==='GET' && options.agentDraftRead && v.capabilities.includes('marketing.owner.drafts.read')))return error(403,'Owner access required');
     }
     const response = await (options.fetcher || fetch)(target,{method,headers:{Authorization:authorization,...(body ? {'Content-Type':'application/json'} : {})},body,cache:'no-store',redirect:'manual',signal:AbortSignal.any([request.signal,AbortSignal.timeout(15000)])});
     if(response.status >= 300 && response.status < 400) return error(502,'Unexpected API redirect');

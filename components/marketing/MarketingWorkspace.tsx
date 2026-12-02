@@ -25,7 +25,7 @@ function subscribeCredential(change:()=>void) {
   window.addEventListener('storage',change);
   return ()=>{window.removeEventListener('greenloop-auth-change',change);window.removeEventListener('storage',change);};
 }
-type InitialSelection={initialProposal?:string;initialRevision?:number;initialOwnerDraft?:string;ownerFiles?:boolean};
+type InitialSelection={initialProposal?:string;initialRevision?:number;initialOwnerDraft?:string;ownerFiles?:boolean;agentDraftRead?:boolean};
 export default function MarketingWorkspace(props:InitialSelection) {
   const token=useSyncExternalStore(subscribeCredential,getToken,()=>null);
   // Use an opaque mount key, not the bearer token. Deep links belong only to the initial session.
@@ -35,7 +35,7 @@ export default function MarketingWorkspace(props:InitialSelection) {
     if(identity.version<2)return;
     const url=new URL(window.location.href);url.searchParams.delete('proposal');url.searchParams.delete('revision');url.searchParams.delete('ownerDraft');window.history.replaceState(null,'',url);
   },[identity.version]);
-  return token?<SessionWorkspace key={identity.version} token={token} ownerFiles={props.ownerFiles} {...(identity.version===1?props:{})}/>:<p>Sign in to access Marketing.</p>;
+  return token?<SessionWorkspace key={identity.version} token={token} ownerFiles={props.ownerFiles} agentDraftRead={props.agentDraftRead} {...(identity.version===1?props:{})}/>:<p>Sign in to access Marketing.</p>;
 }
 
 // A changed read key hides the old value during render, before effect cleanup runs.
@@ -53,7 +53,7 @@ function useRead<T>(token:string,path:string,refresh=0) {
   return result?.key===key?result:null;
 }
 
-function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles=false,initialOwnerDraft=''}:{token:string}&InitialSelection) {
+function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles=false,agentDraftRead=false,initialOwnerDraft=''}:{token:string}&InitialSelection) {
   const [privateView,setPrivateView]=useState(!!initialOwnerDraft||!initialProposal);
   const [draftLink,setDraftLink]=useState(initialOwnerDraft);
   const [attemptedDrafts]=useState(()=>new Set<string>());
@@ -63,7 +63,8 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   const access=useRead<MarketingCapabilities>(token,'capabilities',refresh);
   const caps=access?.data;
   const allowed=caps?.enabled===true && caps.send_authorized===false && caps.capabilities?.includes('marketing.read');
-  const ownerTab=ownerFiles && caps?.enabled===true && caps.send_authorized===false && caps.capabilities.includes('marketing.owner.upload');
+  const canUpload=ownerFiles && caps?.enabled===true && caps.send_authorized===false && caps.capabilities.includes('marketing.owner.upload');
+  const ownerTab=canUpload || agentDraftRead && caps?.enabled===true && caps.send_authorized===false && caps.capabilities.includes('marketing.owner.drafts.read');
   const showFiles=ownerTab && privateView;
   const list=useRead<{items:MarketingSummary[]}>(token,allowed&&!showFiles?'proposals?limit=50&offset='+offset:'',refresh);
   const items=Array.isArray(list?.data?.items)?list.data.items:[];
@@ -78,7 +79,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
     setPrivateView(files);setDraftLink('');setSelected('');setRevision(0);
     const url=new URL(window.location.href);for(const key of ['proposal','revision','ownerDraft'])url.searchParams.delete(key);window.history.replaceState(null,'',url);
   };
-  if(showFiles)return <OwnerDocumentDrafts token={token} initialId={draftLink} attempted={attemptedDrafts} onProposals={()=>switchView(false)}/>;
+  if(showFiles)return <OwnerDocumentDrafts canUpload={!!canUpload} token={token} initialId={draftLink} attempted={attemptedDrafts} onProposals={()=>switchView(false)}/>;
   return <div className={styles.root}>
     <WorkspaceHeader><h1>{showFiles?'Marketing drafts':'Marketing proposals'}</h1><span className={styles.badge}>Drafts · sending unavailable</span></WorkspaceHeader>
     {ownerTab&&<nav aria-label="Marketing views" className={styles.views}>{['Private drafts','Marketing proposals'].map((name,i)=><button type="button" key={name}

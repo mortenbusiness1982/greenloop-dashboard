@@ -25,7 +25,7 @@ function link(id?:string) {
   if(id)url.searchParams.set('ownerDraft',id);else url.searchParams.delete('ownerDraft');
   window.history.replaceState(null,'',url);
 }
-export default function OwnerDocumentDrafts({token,attempted,initialId='',onProposals}:{token:string;attempted:Set<string>;initialId?:string;onProposals:()=>void}) {
+export default function OwnerDocumentDrafts({token,attempted,initialId='',onProposals,canUpload}:{canUpload:boolean;token:string;attempted:Set<string>;initialId?:string;onProposals:()=>void}) {
   const {language}=useDashboardLanguage(),es=language==='es',tr=(en:string,sp:string)=>es?sp:en;
   const [company,setCompany]=useState(''),[day,setDay]=useState(''),[pane,setPane]=useState<'preview'|'details'>('preview');
   const [rows,setRows]=useState<DraftRow[]>([]),[query,setQuery]=useState(''),[refresh,setRefresh]=useState(0),[listStatus,setListStatus]=useState('Loading drafts...');
@@ -55,7 +55,7 @@ export default function OwnerDocumentDrafts({token,attempted,initialId='',onProp
   },[refresh,token]);
   useEffect(()=>{if(preview){heading.current?.focus({preventScroll:true});window.scrollTo({top:0});}},[preview]);
   async function stage(f?:File) {
-    if(locked.current||!f)return;
+    if(!canUpload||locked.current||!f)return;
     const c=reset();lastRow.current='';listScroll.current=window.scrollY;setDetailOpen(true);link();
     try {
       if(!/\.json$/i.test(f.name)||f.size>MAX_PACKET)throw Error('Select a JSON packet up to 3 MiB.');
@@ -68,7 +68,7 @@ export default function OwnerDocumentDrafts({token,attempted,initialId='',onProp
   }
   async function confirm(event:React.MouseEvent<HTMLButtonElement>) {
     const p=preview?.packet,c=active.current;
-    if(!p||!c||c.signal.aborted||locked.current||!ready||attempted.has(p.draft_id)||!event.nativeEvent.isTrusted||!navigator.userActivation.isActive)return;
+    if(!canUpload||!p||!c||c.signal.aborted||locked.current||!ready||attempted.has(p.draft_id)||!event.nativeEvent.isTrusted||!navigator.userActivation.isActive)return;
     locked.current=true;attempted.add(p.draft_id);setBusy(true);setMessage('Saving private draft...');
     try {
       const receipt=await marketingRequest<Receipt>(token,'owner-drafts',{body:p,signal:c.signal});
@@ -92,11 +92,11 @@ export default function OwnerDocumentDrafts({token,attempted,initialId='',onProp
     <WorkspaceHeader className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-2xl font-semibold text-[var(--gl-ink)]">{tr('Marketing drafts','Borradores de marketing')}</h1>
       {!detailOpen&&<div className="flex flex-wrap gap-2">
-        <button type="button" ref={uploadButton} className={primary} onClick={()=>file.current?.click()}><Plus size={16}/>{tr('Upload draft','Subir borrador')}</button>
+        {canUpload&&<button type="button" ref={uploadButton} className={primary} onClick={()=>file.current?.click()}><Plus size={16}/>{tr('Upload draft','Subir borrador')}</button>}
         <button className={iconButton} aria-label={tr('Refresh drafts','Actualizar borradores')} title={tr('Refresh drafts','Actualizar borradores')} disabled={listStatus==='Loading drafts...'} onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={16}/></button>
       </div>}
     </WorkspaceHeader>
-    <input hidden type="file" ref={file} aria-label={tr('Choose draft packet','Seleccionar archivo de borrador')} accept=".json,application/json" disabled={busy||detailOpen} onChange={e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';void stage(f);}}/>
+    {canUpload&&<input hidden type="file" ref={file} aria-label={tr('Choose draft packet','Seleccionar archivo de borrador')} accept=".json,application/json" disabled={busy||detailOpen} onChange={e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';void stage(f);}}/>}
     {!detailOpen&&<>
       <nav aria-label={tr('Marketing views','Vistas de marketing')} className="flex overflow-x-auto border-b border-[var(--gl-hairline)]">
         <span aria-current="page" className={tab(true)}>{tr('Private drafts','Borradores privados')}</span>
@@ -128,7 +128,7 @@ export default function OwnerDocumentDrafts({token,attempted,initialId='',onProp
         <OwnerDraftPdf key={preview.doc.draft_id+':'+(preview.packet?'local':'stored')} bytes={preview.bytes} onReady={setReady} disabled={busy}/>
         </div>
         {(preview.packet||pane==='details')&&<dl className="space-y-2 break-all bg-[var(--gl-paper)] p-4 text-sm"><dt>{tr('Email SHA-256','SHA-256 del correo')}</dt><dd><code>{preview.doc.email_sha256}</code></dd><dt>PDF SHA-256</dt><dd><code>{preview.doc.pdf_sha256}</code></dd></dl>}
-        {preview.packet&&<div className="flex flex-wrap gap-2"><button className={control+' sm:w-auto'} disabled={busy} onClick={back}>{tr('Cancel','Cancelar')}</button>
+        {canUpload&&preview.packet&&<div className="flex flex-wrap gap-2"><button className={control+' sm:w-auto'} disabled={busy} onClick={back}>{tr('Cancel','Cancelar')}</button>
           <button className={primary} type="button" disabled={!ready||busy} onClick={confirm}>{tr('Confirm private draft upload','Confirmar carga del borrador privado')}</button></div>}
       </>}
     </article></section>;
