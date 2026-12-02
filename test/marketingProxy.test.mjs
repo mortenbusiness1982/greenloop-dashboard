@@ -25,3 +25,24 @@ test('invalid pagination, extra queries and write routes do not forward',async()
   for(const suffix of ['/history','/revisions/3','/send','/reviews'])
     assert.equal((await request(base+suffix,'','POST')).status,404);
 });
+test('only proposal list accepts bounded, single-value Marketing filters',async()=>{
+  const query='?sector=education&owner_review_status=CHANGES_REQUESTED&offset=0&limit=50';
+  assert.equal((await request('proposals',query,'GET',url=>{
+    assert.equal(url.href,origin+'/marketing/v1/proposals'+query);return Response.json({items:[]});
+  })).status,200);
+  for(const q of ['?q=a&q=b','?sector=bad%2Fvalue','?owner_review_status=SENT','?q=%00','?q='+'a'.repeat(121),'?recipient_ref=private'])
+    assert.equal((await request('proposals',q)).status,400);
+  for(const path of [base,base+'/history','capabilities'])assert.equal((await request(path,'?sector=education')).status,400);
+});
+test('free text only in same-origin JSON search, never in the upstream URL',async()=>{
+  async function search(body,from=origin,ok=false){
+    return proxyMarketing(new Request(origin+'/api/marketing/proposals/search',{method:'POST',
+      headers:{authorization:'Bearer fixture',origin:from,'content-type':'application/json'},body:JSON.stringify(body)}),['proposals','search'],
+      {enabled:true,origin,fetcher:(url,init)=>{assert.ok(ok);assert.equal(url.href,origin+'/marketing/v1/proposals/search');
+        assert.deepEqual(JSON.parse(init.body),body);return Response.json({items:[],has_more:false});}});
+  }
+  assert.equal((await request('proposals','?q=private')).status,400);
+  assert.equal((await search({q:'private'},'https://else.invalid')).status,403);
+  for(const body of [{q:''},{q:'a',recipient_ref:'x'},{q:'a',offset:-1},{q:'a',decision:'APPROVE'}])assert.equal((await search(body)).status,400);
+  assert.equal((await search({q:'Empresa & Socios',limit:50,offset:0,sector:'education'},origin,true)).status,200);
+});

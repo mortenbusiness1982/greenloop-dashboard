@@ -2,8 +2,8 @@
 import { useLayoutEffect,useRef,useState } from 'react';
 import { marketingRequest } from '@/lib/marketingApi';
 import styles from './MarketingWorkspace.module.css';
-export type OwnerReviewContext = {proposal_id:string;revision:number;content_sha256:string;state_version:number;mike_verdict:string|null;owner_review_status:string};
-export default function MarketingOwnerReview({token,context,allowed,current,onSaved}:{token:string;context:OwnerReviewContext;allowed:boolean;current:boolean;onSaved:()=>void}) {
+export type OwnerReviewContext = {proposal_id:string;revision:number;content_sha256:string;state_version:number;owner_review_status:string};
+export default function MarketingOwnerReview({token,context,allowed,current,verified,onSaved}:{token:string;context:OwnerReviewContext;allowed:boolean;current:boolean;verified:boolean;onSaved:()=>void}) {
   const pending=useRef<AbortController|null>(null);
   useLayoutEffect(()=>()=>pending.current?.abort(),[]);
   const [decision,setDecision]=useState('REQUEST_CHANGES');
@@ -12,12 +12,12 @@ export default function MarketingOwnerReview({token,context,allowed,current,onSa
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState('');
   const [uncertain,setUncertain]=useState(false);
-  const canApprove=context.owner_review_status !== 'APPROVED_FOR_PREPARATION';
+  const canApprove=verified && context.owner_review_status !== 'APPROVED_FOR_PREPARATION';
   if(!allowed) return <section><h3>Owner review</h3><p>This account has no Marketing owner-review capability.</p></section>;
   if(!current) return <section><h3>Owner review</h3><p>Historical revision — owner actions are available only on the current revision.</p></section>;
   return <section><h3>Owner review · separate from sending</h3><p>Approval records preparation approval for this exact revision. It cannot send email or authorize sending.</p>
     <p>Current owner state: <strong>{context.owner_review_status}</strong></p>
-    {!canApprove && <p>This revision already has preparation approval.</p>}
+    {!canApprove && <p>{verified?'This revision already has preparation approval.':'Recipient verification is incomplete on this revision.'}</p>}
     <form onSubmit={async event=>{
       event.preventDefault(); if(busy || uncertain || !comments.trim() || (decision==='APPROVE' && !canApprove)) return;
       if(!confirm) {setConfirm(true);return;}

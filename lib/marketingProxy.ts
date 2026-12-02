@@ -10,13 +10,14 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
   if (!options.enabled) return error(404,'Not found');
   const method = request.method;
   const route = path.join('/');
+  const search=route==='proposals/search' && method==='POST';
   const files=path[0]==='owner-drafts';
   if(path.some(segment=>!segment || segment.includes('/'))) return error(404,'Not found');
   if(files) {
     const collection=path.length===1;
     const record=(path.length===2 || (path.length===3 && path[2]==='pdf')) && draftId.test(path[1]);
     if(!(method==='GET' && (options.agentDraftRead || options.ownerFiles) && (collection || record) || method==='POST' && options.ownerFiles && collection))return error(404,'Not found');
-  } else if (method === 'GET' ? !readRoute.test(route) : method === 'POST' ? !ownerRoute.test(route) : true) return error(404,'Not found');
+  } else if (method === 'GET' ? !readRoute.test(route) : method === 'POST' ? !search && !ownerRoute.test(route) : true) return error(404,'Not found');
   const authorization = request.headers.get('authorization');
   if (!authorization || !/^Bearer [A-Za-z0-9._~-]+$/.test(authorization)) return error(401,'Bearer authentication required');
   let origin:URL;
@@ -33,6 +34,11 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
     (request.headers.has('sec-fetch-site') && request.headers.get('sec-fetch-site')!=='same-origin')))return error(403,'Same-origin access required');
   for (const [key,value] of incoming.searchParams) {
     const history=route.endsWith('/history');
+    if(route==='proposals' && ['sector','owner_review_status'].includes(key)){
+      const valid=validFilter(key,value);
+      if(!valid || target.searchParams.has(key))return error(400,'Invalid proposal filter');
+      target.searchParams.set(key,value);continue;
+    }
     if ((route !== 'proposals' && !history) || !['limit','offset'].includes(key) || !/^(0|[1-9]\d{0,9})$/.test(value) || target.searchParams.has(key)) return error(400,'Invalid query');
     const max=key==='limit'?(history?20:100):(history?2147483647:100000);
     if(Number(value)>max || (key==='limit' && Number(value)<1))return error(400,'Invalid query');
@@ -50,6 +56,12 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
       body = new TextDecoder('utf-8',{fatal:true}).decode(bytes);
       const value = JSON.parse(body);
       if(files) { await verifyPacket(value); body=JSON.stringify(value); }
+      else if(search){
+        if(!value || typeof value.q!=='string' || value.q.length>160 || !value.q.trim() || /[\p{Cc}\p{Cf}]/u.test(value.q) ||
+          !Object.entries(value).every(([k,v])=>k==='q' || (k==='limit'||k==='offset'?
+            typeof v==='number' && Number.isInteger(v) && v>=(k==='limit'?1:0) && v<=(k==='limit'?100:100000):validFilter(k,v))))
+          return error(400,'Invalid proposal search');
+      }
       else if (!value || Object.keys(value).sort().join('|') !== ['idempotency_key','expected_state_version','revision','content_sha256','decision','comments'].sort().join('|') || !['APPROVE','REJECT','REQUEST_CHANGES'].includes(value.decision)) return error(400,'Invalid owner decision');
     } catch { return error(400,'Invalid owner request'); }
   }
@@ -82,6 +94,10 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
     }
     return new Response(bytes,{status:response.status,headers:{...privateHeaders,'Content-Type':isPdf ? 'application/pdf' : 'application/json',...(isPdf ? {'Content-Disposition':(files?'attachment':'inline')+'; filename="proposal.pdf"','Content-Security-Policy':"sandbox; default-src 'none'"} : {})}});
   } catch { return error(502,'Marketing API unavailable; reconcile current state before retrying an owner action'); }
+}
+function validFilter(k:string,v:unknown){
+  return typeof v==='string' && (k==='sector'?/^[a-z][a-z0-9-]{1,63}$/.test(v):k==='owner_review_status' &&
+    ['PENDING','CHANGES_REQUESTED','REJECTED','APPROVED_FOR_PREPARATION'].includes(v));
 }
 async function boundedBytes(source:Request | Response, limit:number):Promise<Uint8Array<ArrayBuffer>> {
   const reader = source.body?.getReader(); if(!reader) return new Uint8Array();

@@ -2,6 +2,9 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {getToken} from '@/lib/auth';
 import {WorkspaceHeader} from '@/components/crm/WorkspaceHeader';
+import {useDashboardLanguage} from '@/components/crm/DashboardLanguage';
+import {ArrowLeft,ChevronLeft,ChevronRight,RefreshCw,Search} from 'lucide-react';
+import {badge,control,iconButton,tab} from './draftPresentation';
 import {marketingRequest,assertDraftOnly,type MarketingSummary,type MarketingDetail,type MarketingCapabilities,type MarketingEvent,type MarketingRevision,type MarketingHistory} from '@/lib/marketingApi';
 import MarketingRevisionContent from './MarketingRevisionContent';
 import MarketingStoredPdf from './MarketingStoredPdf';
@@ -10,14 +13,17 @@ import MarketingOwnerReview from './MarketingOwnerReview';
 import styles from './MarketingWorkspace.module.css';
 
 function EventHistory({events,owner=false}:{events:MarketingEvent[];owner?:boolean}) {
-  return <section><h3>{owner?'Owner decisions & change requests':'Mike review & correction history'}</h3>
+  return <section><h3>{owner?'Owner decisions & change requests':'Prior review history'}</h3>
     {!events.length ? <p>No entries on this page.</p> : <ol>{events.map(event=><li key={`${event.state_version}:${event.id}`}><strong>{event.verdict || event.decision} · revision {event.revision}</strong><p className={styles.email}>{event.comments}</p><small>{event.created_at} · state {event.state_version}</small><details><summary>Exact revision and observation binding</summary><p>Content SHA-256: {event.content_sha256}</p>{!owner && <><p>Source: {event.review_source || 'trusted_bridge_observation'}. This is the authenticated bridge’s recorded observation, not a Mike login.</p><p>GitHub comment: {event.evidence?.github_comment_id}</p><p>Body SHA-256: {event.evidence?.body_sha256}</p><p>Observation SHA-256: {event.evidence?.observation_sha256}</p></>}</details></li>)}</ol>}
   </section>;
 }
 function PrivateContact({token,proposalId,revision,expectedHash}:{token:string;proposalId:string;revision:number;expectedHash:string}) {
   const [email,setEmail]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const active=useRef<AbortController|null>(null);useEffect(()=>()=>active.current?.abort(),[]);
-  return <section><h3>Private business email</h3>{email?<p>{email}</p>:<button disabled={busy} onClick={async()=>{const controller=new AbortController();active.current=controller;setBusy(true);setError('');try{const result=await marketingRequest<{professional_email:string;email_sha256:string}>(token,`proposals/${proposalId}/revisions/${revision}/contact`,{signal:controller.signal});if(result.email_sha256!==expectedHash)throw Error('Contact binding mismatch');if(!controller.signal.aborted)setEmail(result.professional_email);}catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Contact access failed');}finally{if(!controller.signal.aborted)setBusy(false);}}}>{busy?'Loading…':'Reveal authorized business email'}</button>}{error&&<p role="alert">{error}</p>}<p>Read separately using your Marketing contact capability. Not copied to browser storage.</p></section>;
+  return <section><h3>Private business email</h3>{email?<p>{email}</p>:<button disabled={busy} onClick={async()=>{const controller=new AbortController();active.current=controller;setBusy(true);setError('');try{const result=await marketingRequest<{professional_email:string;email_sha256:string}>(token,`proposals/${proposalId}/revisions/${revision}/contact`,{signal:controller.signal});
+    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(result.professional_email));
+    if(result.email_sha256!==expectedHash||Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('')!==expectedHash)throw Error('Contact binding mismatch');
+    if(!controller.signal.aborted)setEmail(result.professional_email);}catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Contact access failed');}finally{if(!controller.signal.aborted)setBusy(false);}}}>{busy?'Loading…':'Reveal authorized business email'}</button>}{error&&<p role="alert">{error}</p>}<p>Read separately using your Marketing contact capability. Not copied to browser storage.</p></section>;
 }
 
 function subscribeCredential(change:()=>void) {
@@ -39,26 +45,29 @@ export default function MarketingWorkspace(props:InitialSelection) {
 }
 
 // A changed read key hides the old value during render, before effect cleanup runs.
-function useRead<T>(token:string,path:string,refresh=0) {
-  const key=refresh+':'+path;
+function useRead<T>(token:string,path:string,refresh=0,body='') {
+  const key=refresh+':'+path+':'+body;
   const [result,setResult]=useState<{key:string;data?:T;error?:string}|null>(null);
   useEffect(()=>{
     if(!path)return;
     const controller=new AbortController();
-    marketingRequest<T>(token,path,{signal:controller.signal}).then(data=>{
+    marketingRequest<T>(token,path,{signal:controller.signal,body:body?JSON.parse(body):undefined}).then(data=>{
       if(!controller.signal.aborted)setResult({key,data});
     }).catch(e=>{if(!controller.signal.aborted)setResult({key,error:e instanceof Error?e.message:'Marketing read failed'});});
     return ()=>controller.abort();
-  },[token,path,key]);
+  },[token,path,key,body]);
   return result?.key===key?result:null;
 }
 
 function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles=false,agentDraftRead=false,initialOwnerDraft=''}:{token:string}&InitialSelection) {
-  const [privateView,setPrivateView]=useState(!!initialOwnerDraft||!initialProposal);
+  const [privateView,setPrivateView]=useState(!!initialOwnerDraft||ownerFiles&&!initialProposal);
   const [draftLink,setDraftLink]=useState(initialOwnerDraft);
   const [attemptedDrafts]=useState(()=>new Set<string>());
   const [selected,setSelected]=useState(initialProposal),[revision,setRevision]=useState(initialRevision);
-  const [offset,setOffset]=useState(0),[sector,setSector]=useState('all'),[reviewFilter,setReviewFilter]=useState('all');
+  const {language}=useDashboardLanguage(),tr=(en:string,es:string)=>language==='es'?es:en;
+  const [offset,setOffset]=useState(0),[sector,setSector]=useState(''),[reviewFilter,setReviewFilter]=useState('');
+  const [query,setQuery]=useState(''),[search,setSearch]=useState('');
+  const lastRow=useRef(''),queueScroll=useRef(0);
   const [refresh,setRefresh]=useState(0);
   const access=useRead<MarketingCapabilities>(token,'capabilities',refresh);
   const caps=access?.data;
@@ -66,37 +75,61 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   const canUpload=ownerFiles && caps?.enabled===true && caps.send_authorized===false && caps.capabilities.includes('marketing.owner.upload');
   const ownerTab=canUpload || agentDraftRead && caps?.enabled===true && caps.send_authorized===false && caps.capabilities.includes('marketing.owner.drafts.read');
   const showFiles=ownerTab && privateView;
-  const list=useRead<{items:MarketingSummary[]}>(token,allowed&&!showFiles?'proposals?limit=50&offset='+offset:'',refresh);
+  const filters={...(sector?{sector}:{}),...(reviewFilter?{owner_review_status:reviewFilter}:{})};
+  const params=new URLSearchParams({limit:'50',offset:String(offset),...filters});
+  const list=useRead<{items:MarketingSummary[];has_more?:boolean}>(token,allowed&&!showFiles&&!selected?
+    (search?'proposals/search':'proposals?'+params):'',refresh,search?JSON.stringify({q:search,limit:50,offset,...filters}):'');
   const items=Array.isArray(list?.data?.items)?list.data.items:[];
   let error=access?.error||list?.error;
   if(access&&!allowed)error=error||'Marketing access is unavailable';
   if(list&&!Array.isArray(list.data?.items))error=error||'Unexpected proposal list';
   if(!error)try{items.forEach(assertDraftOnly);}catch{error='Unexpected Marketing state';}
-  const loading=!error&&(!access||!list);
-  const choose=(id:string,rev=0)=>{setSelected(id);setRevision(rev);const url=new URL(window.location.href);url.searchParams.set('proposal',id);if(rev)url.searchParams.set('revision',String(rev));else url.searchParams.delete('revision');window.history.replaceState(null,'',url);};
-  const filtered=items.filter(item=>(sector==='all'||item.sector===sector)&&(reviewFilter==='all'||item.owner_review_status===reviewFilter));
+  const loading=!error&&(!access||(!selected&&!list));
+  const choose=(id:string,rev=0)=>{setSelected(id);setRevision(rev);const url=new URL(window.location.href);if(id)url.searchParams.set('proposal',id);else url.searchParams.delete('proposal');if(rev)url.searchParams.set('revision',String(rev));else url.searchParams.delete('revision');url.hash='';window.history.replaceState(null,'',url);};
+  useEffect(()=>{
+    if(selected||!list?.data||!lastRow.current)return;
+    const row=document.getElementById('marketing-row-'+lastRow.current);
+    if(row){document.getElementById('marketing-queue')?.scrollTo(0,queueScroll.current);row.focus({preventScroll:true});}
+    lastRow.current='';
+  },[selected,list]);
   const switchView=(files:boolean)=>{
     setPrivateView(files);setDraftLink('');setSelected('');setRevision(0);
     const url=new URL(window.location.href);for(const key of ['proposal','revision','ownerDraft'])url.searchParams.delete(key);window.history.replaceState(null,'',url);
   };
   if(showFiles)return <OwnerDocumentDrafts canUpload={!!canUpload} token={token} initialId={draftLink} attempted={attemptedDrafts} onProposals={()=>switchView(false)}/>;
-  return <div className={styles.root}>
-    <WorkspaceHeader><h1>{showFiles?'Marketing drafts':'Marketing proposals'}</h1><span className={styles.badge}>Drafts · sending unavailable</span></WorkspaceHeader>
-    {ownerTab&&<nav aria-label="Marketing views" className={styles.views}>{['Private drafts','Marketing proposals'].map((name,i)=><button type="button" key={name}
-      aria-pressed={privateView===(i===0)} onClick={()=>{if(privateView!==(i===0))switchView(i===0);}}>{name}</button>)}</nav>}
-    <div className={styles.notice}><strong>Separate Marketing workspace</strong><p>Records and immutable revisions come from the dedicated Marketing API. Morten reviews each draft and can request changes, reject it or approve preparation. This screen has no send action.</p>{caps&&<small>Marketing role: {caps.role}</small>}</div>
+  return <div className="w-full min-w-0 space-y-4">
+    <WorkspaceHeader className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-semibold text-[var(--gl-ink)]">{tr('Marketing proposals','Propuestas de marketing')}</h1>
+      <button className={iconButton} title="Refresh records" aria-label="Refresh records" onClick={()=>setRefresh(x=>x+1)} disabled={loading}><RefreshCw size={16}/></button></WorkspaceHeader>
+    {ownerTab&&<nav aria-label="Marketing views" className="flex border-b border-[var(--gl-hairline)]">
+      <button className={tab(false)} onClick={()=>switchView(true)}>{tr('Private drafts','Borradores privados')}</button><span className={tab(true)} aria-current="page">{tr('Marketing proposals','Propuestas de marketing')}</span></nav>}
     {error&&<p role="alert" className={styles.notice}>{error}</p>}
-    <div className={styles.toolbar}><button onClick={()=>setRefresh(x=>x+1)} disabled={loading}>Refresh records</button>
-      <label>Sector on this page<select value={sector} onChange={e=>setSector(e.target.value)}><option value="all">All sectors</option>{[...new Set(items.map(i=>i.sector))].map(s=><option key={s}>{s}</option>)}</select></label>
-      <label>Owner status on this page<select value={reviewFilter} onChange={e=>setReviewFilter(e.target.value)}>{['all','PENDING','CHANGES_REQUESTED','REJECTED','APPROVED_FOR_PREPARATION'].map(v=><option key={v} value={v}>{v==='all'?'All review states':v}</option>)}</select></label>
-      <button disabled={offset===0||loading} onClick={()=>setOffset(x=>Math.max(0,x-50))}>Previous page</button><button disabled={items.length<50||loading} onClick={()=>setOffset(x=>x+50)}>Next page</button>
-    </div>
-    {loading?<p role="status">Loading authorized Marketing records…</p>:!error&&caps&&<div className={styles.split}>
-      <section className={styles.list} aria-label="Persistent Marketing proposals"><h2>Proposals · {filtered.length}</h2><small>Page {offset/50+1} · up to 50 records</small>{!filtered.length&&<p>No records match this page.</p>}{filtered.map(item=><button key={item.proposal_id} aria-pressed={selected===item.proposal_id} onClick={()=>choose(item.proposal_id)}><strong>{item.company.name}</strong><small>{item.lead_id} · {item.sector}</small><span>Revision {item.revision} · drafted</span><small>Owner: {item.owner_review_status}</small>{item.synthetic_fixture&&<span className={styles.badge}>SYNTHETIC FIXTURE</span>}</button>)}</section>
-      <article className={styles.detail} aria-label="Persistent proposal details">
-        {selected?<ProposalDetail key={selected} token={token} id={selected} revision={revision} caps={caps} choose={r=>choose(selected,r)} refresh={()=>setRefresh(x=>x+1)}/>:<p>Select a proposal to inspect its evidence and review history.</p>}
-      </article>
-    </div>}
+    {!selected&&allowed&&<><div className="flex items-center justify-between border-b border-[var(--gl-hairline)]"><span className={tab(true)}>{tr('Drafted','Borradores')}</span>
+      <small className="text-[var(--gl-ink-muted)]">{tr('Preparation only · no send','Solo preparación · sin envío')}</small></div>
+      <form className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3" onSubmit={e=>{e.preventDefault();setOffset(0);setSearch(query.trim());}}>
+        <div className="flex min-w-0 gap-1"><input aria-label="Search proposals" type="search" maxLength={160} className={control} placeholder={tr('Search proposals','Buscar propuestas')} value={query} onChange={e=>{setQuery(e.target.value);if(!e.target.value){setSearch('');setOffset(0);}}}/>
+          <button type="submit" className={iconButton+' shrink-0'} aria-label="Apply search" title="Apply search"><Search size={16}/></button></div>
+        <label className="sr-only" htmlFor="marketing-sector">Sector</label><select className={control} id="marketing-sector" value={sector} onChange={e=>{setSector(e.target.value);setOffset(0);}}>
+          <option value="">{tr('All sectors','Todos los sectores')}</option>{[...new Set([...(Array.isArray(caps?.sectors)?caps.sectors:[]),sector,...items.map(i=>i.sector)])].filter(s=>typeof s==='string'&&s).sort().map(s=><option key={s}>{s}</option>)}</select>
+        <select className={control} aria-label="Owner status" value={reviewFilter} onChange={e=>{setReviewFilter(e.target.value);setOffset(0);}}>
+          <option value="">{tr('All owner states','Todos los estados de revisión')}</option>{['PENDING','CHANGES_REQUESTED','APPROVED_FOR_PREPARATION','REJECTED'].map(v=><option key={v} value={v}>{v.replaceAll('_',' ')}</option>)}</select></form>
+      <section className="overflow-hidden bg-[var(--gl-paper)]"><div className="flex items-center justify-between border-b border-[var(--gl-hairline)] p-4">
+        <h2 className="text-sm font-semibold">{tr('Proposals','Propuestas')} · {loading?'…':items.length} {tr('on this page','en esta página')}</h2>
+        <div className="flex items-center gap-2 text-xs"><button className={iconButton} aria-label="Previous page" disabled={!offset||loading} onClick={()=>setOffset(offset-50)}><ChevronLeft size={16}/></button>{offset/50+1}
+        <button className={iconButton} aria-label="Next page" disabled={loading||!(list?.data?.has_more??items.length===50)} onClick={()=>setOffset(offset+50)}><ChevronRight size={16}/></button></div></div>
+      <div id="marketing-queue" role="region" aria-label="Marketing proposal queue" className="max-h-[65dvh] divide-y divide-[var(--gl-hairline)] overflow-y-auto">
+        {loading?<p role="status" className="p-4">Loading proposals…</p>:!error&&!items.length&&<p className="p-4">No matching proposals.</p>}
+        {!error&&items.map(item=><button key={item.proposal_id} id={'marketing-row-'+item.proposal_id} className="block w-full px-3 py-3 text-left hover:bg-[var(--gl-card-cream)]" onClick={()=>{lastRow.current=item.proposal_id;queueScroll.current=document.getElementById('marketing-queue')?.scrollTop||0;choose(item.proposal_id);window.scrollTo(0,0);}}>
+          <span className="flex items-start justify-between gap-2"><strong className="min-w-0 break-words text-sm">{item.company.name}</strong><span className={badge}>{item.owner_review_status.replaceAll('_',' ')}</span></span>
+          {item.email_subject&&<span className="mt-1 block line-clamp-2 text-sm">{item.email_subject}</span>}
+          <span className="mt-1 block break-words text-xs text-[var(--gl-ink-muted)]">{item.recipient?.display_name&&item.recipient.verified_at?
+            [item.recipient.display_name,item.recipient.decision_role,tr('Verification recorded','Verificación registrada')].filter(Boolean).join(' · '):tr('Recipient verification unavailable','Verificación del destinatario no disponible')}</span>
+          <span className="mt-2 block text-xs">{[item.sector,item.proposal_type,'R'+item.revision,item.updated_at?.slice(0,10)||item.created_at?.slice(0,10),item.synthetic_fixture?'SYNTHETIC FIXTURE':''].filter(Boolean).join(' · ')}</span>
+        </button>)}</div></section></>}
+    {selected&&allowed&&caps&&<><button className="inline-flex min-h-11 items-center gap-2 text-sm font-medium" onClick={()=>choose('')}><ArrowLeft size={16}/>{tr('Back to proposals','Volver a propuestas')}</button>
+      <article className={styles.root+' '+styles.detail} aria-label="Persistent proposal details">
+        <ProposalDetail key={selected+':'+refresh} token={token} id={selected} revision={revision} caps={caps} choose={r=>choose(selected,r)} refresh={()=>setRefresh(x=>x+1)}/>
+      </article></>}
+    {caps&&<small className="text-[var(--gl-ink-muted)]">Marketing role: {caps.role}</small>}
   </div>;
 }
 
@@ -131,16 +164,20 @@ function ProposalDetail({token,id,revision,caps,choose,refresh}:{token:string;id
     <p>{current.created_at} · Task {current.task_id??'unavailable'}</p><code>{current.content_sha256}</code>
     <p>Current owner state: <strong>{detail.owner_review_status}</strong></p>
     {historical&&<div className={styles.notice}>Historical immutable content. Current review states above refer to revision {detail.revision}; events below show their exact revision bindings.</div>}
-    <MarketingRevisionContent content={current.content}/>
+    <nav aria-label="Proposal sections" className="grid grid-cols-2 border-b border-[var(--gl-hairline)] bg-[var(--gl-bg-cream)] sm:flex">
+      {[['marketing-email','Email & PDF'],['marketing-recipient','Verification'],['marketing-owner-review','Owner review'],['marketing-history','History']].map(([key,label])=><a className="inline-flex min-h-11 items-center px-3 text-sm" href={'#'+key} key={key}>{label}</a>)}</nav>
+    <MarketingRevisionContent content={current.content} emailOnly/>
     {caps.capabilities.includes('marketing.contact.read')&&<div key={current.revision}>
-      <PrivateContact token={token} proposalId={id} revision={current.revision} expectedHash={current.content.contact.email_sha256}/>
       <MarketingStoredPdf token={token} proposalId={id} revision={current.revision} sha256={current.content.pdf.sha256} size={current.content.pdf.size_bytes}/>
     </div>}
-    <section><h3>Proposal history · page {offset/historyLimit+1}</h3>
+    <div id="marketing-recipient"><MarketingRevisionContent content={current.content} privateContact={caps.capabilities.includes('marketing.contact.read')}/>
+      {caps.capabilities.includes('marketing.contact.read')&&current.content.contact?.email_sha256&&<PrivateContact key={current.revision} token={token} proposalId={id} revision={current.revision} expectedHash={current.content.contact.email_sha256}/>}</div>
+    <div id="marketing-owner-review"><MarketingOwnerReview key={current.revision+':'+detail.state_version} token={token} context={detail} allowed={caps.capabilities.includes('marketing.owner.review')} current={!historical}
+      verified={!!current.content.contact?.verified_at && [current.content.contact.affiliation_verified,current.content.contact.decision_role_verified,current.content.contact.dedupe_clear,current.content.contact.suppression_clear].every(v=>v===true)} onSaved={refresh}/></div>
+    <section id="marketing-history"><h3>Proposal history · page {offset/historyLimit+1}</h3>
       <button disabled={!offset} onClick={()=>setOffset(offset-historyLimit)}>Previous history page</button>
       <button disabled={page.next_offset===null} onClick={()=>{if(page.next_offset!==null)setOffset(page.next_offset);}}>Next history page</button>
     </section>
-    <EventHistory events={history.events}/><EventHistory events={history.owner_reviews} owner/>
-    <MarketingOwnerReview key={current.revision+':'+detail.state_version} token={token} context={detail} allowed={caps.capabilities.includes('marketing.owner.review')} current={!historical} onSaved={refresh}/>
+    <EventHistory events={history.owner_reviews} owner/>{history.events.length>0&&<EventHistory events={history.events}/>}
   </>;
 }

@@ -9,11 +9,12 @@ const jwt='fixture.'+Buffer.from(JSON.stringify({userId:'same-user',role:'admin'
 const owner=jwt+'.one',reader=jwt+'.two';
 const pdf=Buffer.from('%PDF-'+'.'.repeat(160));
 const digest=createHash('sha256').update(pdf).digest('hex');
+const contactDigest=createHash('sha256').update('private@example.invalid').digest('hex');
 const html='<html><body><p>HTML-only wording</p><img src="https://mail.example.invalid/pixel"></body></html>';
 function revision(id,n){
   return {proposal_id:id,revision:n,content_sha256:id+'-'+n,task_id:null,packet_sha256:'packet',review_manifest_sha256:'manifest',created_at:'2026-12-01',
     content:{company:{name:id===A?'Company A':'Company B',domain:'fixture.invalid'},lead_id:'test',sector:'test',proposal_type:'INITIAL',
-      synthetic_fixture:true,commercial_stage:'draft',contact:{display_name:'Fixture',email_sha256:'email-hash'},evidence:[],stage_history:[],
+      synthetic_fixture:true,commercial_stage:'draft',contact:{display_name:'Fixture',email_sha256:contactDigest},evidence:[],stage_history:[],
       email:{subject:'Subject '+n,body:'Plain wording '+n,html},pdf:{sha256:digest,size_bytes:pdf.length},templates:{assets:[]}}};
 }
 function state(id){
@@ -54,7 +55,7 @@ async function run(){
         else if(kind==='history'&&url.searchParams.get('limit')==='10')data=history(id,Number(url.searchParams.get('offset')));
         else if(kind==='revisions'&&!artifact)data=revision(id,Number(n));
         else if(artifact==='pdf'&&privateRole)return route.fulfill({contentType:'application/pdf',body:pdf});
-        else if(artifact==='contact'&&privateRole)data={professional_email:'private@example.invalid',email_sha256:'email-hash'};
+        else if(artifact==='contact'&&privateRole)data={professional_email:'private@example.invalid',email_sha256:contactDigest};
         else if(kind==='owner-reviews'&&privateRole&&req.method()==='POST'){
           assert.equal(req.postDataJSON().content_sha256,A+'-2');data=state(id);
         }
@@ -104,7 +105,7 @@ async function run(){
     await hold('/owner-reviews');
     await page.getByLabel('Owner comments').fill('Synthetic change request');
     await button('Review decision').click();await button('Confirm owner decision').click();await pending();
-    await button(/Company B/).click();await page.getByRole('heading',{name:'Company B',exact:true}).waitFor();
+    await button('Back to proposals').click();await button(/Company B/).click();await page.getByRole('heading',{name:'Company B',exact:true}).waitFor();
     const headCount=calls.filter(c=>c.path==='proposals/'+A).length;
     await release();
     assert.equal(calls.filter(c=>c.path==='proposals/'+A).length,headCount);
@@ -113,7 +114,7 @@ async function run(){
 
     await button('Reveal authorized business email').click();await shown('private@example.invalid');
     await button('Load and verify stored PDF').click();
-    const link=page.getByRole('link',{name:'Open verified stored PDF'});await link.waitFor();
+    const link=page.getByRole('link',{name:'Download exact PDF'});await link.waitFor();
     const blob=await link.getAttribute('href');
     await page.getByLabel('Owner comments').fill('Unsubmitted private comment');await button('Review decision').click();
     // Same user ID and dashboard role, different bearer. A real second tab triggers storage.

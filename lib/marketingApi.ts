@@ -30,7 +30,9 @@ export async function marketingPdf(token:string,path:string,signal:AbortSignal):
   const bytes=await response.arrayBuffer();checkSession(token,signal);return bytes;
 }
 export type MarketingState = {proposal_id:string;revision:number;content_sha256:string;state_version:number;status:'drafted';mike_verdict:string|null;owner_review_status:string;send_authorized:false};
-export type MarketingSummary = MarketingState & {lead_id:string;company:{name:string;domain:string};sector:string;commercial_stage:string;synthetic_fixture:boolean};
+export type MarketingSummary = MarketingState & {lead_id:string;company:{name:string;domain:string};sector:string;commercial_stage:string;synthetic_fixture:boolean;
+  recipient?:{display_name:string;decision_role:string;verified_at:string}|null;email_subject?:string|null;
+  proposal_type?:MarketingContent['proposal_type'];created_at?:string;updated_at?:string};
 export type MarketingRevision = {proposal_id:string;revision:number;task_id:string|null;content_sha256:string;packet_sha256:string;review_manifest_sha256:string;content:MarketingContent;created_at:string};
 export type MarketingEvent = {id:string;proposal_id:string;revision:number;content_sha256:string;state_version:number;comments:string;created_at:string;verdict?:string;decision?:string;review_source?:string;evidence?:{github_comment_id:string;body_sha256:string;observation_sha256:string}};
 export type MarketingDetail = MarketingState & {current:MarketingRevision};
@@ -38,5 +40,5 @@ export type MarketingHistory = {
   revisions:Omit<MarketingRevision,'content'>[];events:MarketingEvent[];owner_reviews:MarketingEvent[];
   pagination:{offset:number;limit:number;next_offset:number|null;has_more:Record<'revisions'|'events'|'owner_reviews',boolean>};
 };
-export type MarketingCapabilities = {enabled:true;user_id:string;role:string;capabilities:string[];send_authorized:false};
+export type MarketingCapabilities = {enabled:true;user_id:string;role:string;capabilities:string[];sectors?:string[];send_authorized:false};
 export function assertDraftOnly(value:{status:string;send_authorized:boolean}) {if(value.status !== 'drafted' || value.send_authorized !== false) throw Error('Unexpected Marketing state. Review controls are unavailable.');}

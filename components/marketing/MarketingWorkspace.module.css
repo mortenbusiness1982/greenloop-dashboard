@@ -21,6 +21,8 @@
 .list button[aria-pressed=true] { background: #edf4e9; box-shadow: inset 3px 0 #44624c; }
 .list small, .facts dt { font-size: 12px; color: var(--gl-ink-muted); }
 .detail section { border-top: 1px solid var(--gl-hairline); padding-top: 18px; margin-top: 18px; }
+.detail [id] { scroll-margin-top: 9rem; }
+.root pre, .root textarea { min-width: 0; max-width: 100%; }
 .facts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin: 16px 0; }
 .facts dd { margin: 5px 0; white-space: pre-line; }
 .gate { display: block; }
