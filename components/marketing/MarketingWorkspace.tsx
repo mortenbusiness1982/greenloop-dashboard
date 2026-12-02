@@ -5,6 +5,7 @@ import {WorkspaceHeader} from '@/components/crm/WorkspaceHeader';
 import {marketingRequest,assertDraftOnly,type MarketingSummary,type MarketingDetail,type MarketingCapabilities,type MarketingEvent,type MarketingRevision,type MarketingHistory} from '@/lib/marketingApi';
 import MarketingRevisionContent from './MarketingRevisionContent';
 import MarketingStoredPdf from './MarketingStoredPdf';
+import OwnerDocumentDrafts from './OwnerDocumentDrafts';
 import MarketingOwnerReview from './MarketingOwnerReview';
 import styles from './MarketingWorkspace.module.css';
 
@@ -24,7 +25,7 @@ function subscribeCredential(change:()=>void) {
   window.addEventListener('storage',change);
   return ()=>{window.removeEventListener('greenloop-auth-change',change);window.removeEventListener('storage',change);};
 }
-type InitialSelection={initialProposal?:string;initialRevision?:number};
+type InitialSelection={initialProposal?:string;initialRevision?:number;initialOwnerDraft?:string;ownerFiles?:boolean};
 export default function MarketingWorkspace(props:InitialSelection) {
   const token=useSyncExternalStore(subscribeCredential,getToken,()=>null);
   // Use an opaque mount key, not the bearer token. Deep links belong only to the initial session.
@@ -32,9 +33,9 @@ export default function MarketingWorkspace(props:InitialSelection) {
   if(token!==identity.token)setIdentity({token,version:identity.version+1});
   useEffect(()=>{
     if(identity.version<2)return;
-    const url=new URL(window.location.href);url.searchParams.delete('proposal');url.searchParams.delete('revision');window.history.replaceState(null,'',url);
+    const url=new URL(window.location.href);url.searchParams.delete('proposal');url.searchParams.delete('revision');url.searchParams.delete('ownerDraft');window.history.replaceState(null,'',url);
   },[identity.version]);
-  return token?<SessionWorkspace key={identity.version} token={token} {...(identity.version===1?props:{})}/>:<p>Sign in to access Marketing.</p>;
+  return token?<SessionWorkspace key={identity.version} token={token} ownerFiles={props.ownerFiles} {...(identity.version===1?props:{})}/>:<p>Sign in to access Marketing.</p>;
 }
 
 // A changed read key hides the old value during render, before effect cleanup runs.
@@ -52,14 +53,19 @@ function useRead<T>(token:string,path:string,refresh=0) {
   return result?.key===key?result:null;
 }
 
-function SessionWorkspace({token,initialProposal='',initialRevision=0}:{token:string}&InitialSelection) {
+function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles=false,initialOwnerDraft=''}:{token:string}&InitialSelection) {
+  const [privateView,setPrivateView]=useState(!!initialOwnerDraft||!initialProposal);
+  const [draftLink,setDraftLink]=useState(initialOwnerDraft);
+  const [attemptedDrafts]=useState(()=>new Set<string>());
   const [selected,setSelected]=useState(initialProposal),[revision,setRevision]=useState(initialRevision);
   const [offset,setOffset]=useState(0),[sector,setSector]=useState('all'),[reviewFilter,setReviewFilter]=useState('all');
   const [refresh,setRefresh]=useState(0);
   const access=useRead<MarketingCapabilities>(token,'capabilities',refresh);
   const caps=access?.data;
   const allowed=caps?.enabled===true && caps.send_authorized===false && caps.capabilities?.includes('marketing.read');
-  const list=useRead<{items:MarketingSummary[]}>(token,allowed?'proposals?limit=50&offset='+offset:'',refresh);
+  const ownerTab=ownerFiles && caps?.enabled===true && caps.send_authorized===false && caps.capabilities.includes('marketing.owner.upload');
+  const showFiles=ownerTab && privateView;
+  const list=useRead<{items:MarketingSummary[]}>(token,allowed&&!showFiles?'proposals?limit=50&offset='+offset:'',refresh);
   const items=Array.isArray(list?.data?.items)?list.data.items:[];
   let error=access?.error||list?.error;
   if(access&&!allowed)error=error||'Marketing access is unavailable';
@@ -69,7 +75,11 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0}:{token:st
   const choose=(id:string,rev=0)=>{setSelected(id);setRevision(rev);const url=new URL(window.location.href);url.searchParams.set('proposal',id);if(rev)url.searchParams.set('revision',String(rev));else url.searchParams.delete('revision');window.history.replaceState(null,'',url);};
   const filtered=items.filter(item=>(sector==='all'||item.sector===sector)&&(reviewFilter==='all'||item.owner_review_status===reviewFilter));
   return <div className={styles.root}>
-    <WorkspaceHeader><h1>Marketing proposals</h1><span className={styles.badge}>Drafts · sending unavailable</span></WorkspaceHeader>
+    <WorkspaceHeader><h1>{showFiles?'Marketing drafts':'Marketing proposals'}</h1><span className={styles.badge}>Drafts · sending unavailable</span></WorkspaceHeader>
+    {ownerTab&&<nav aria-label="Marketing views" className={styles.views}>{['Private drafts','Marketing proposals'].map((name,i)=><button type="button" key={name}
+      aria-pressed={privateView===(i===0)} onClick={()=>{if(privateView===(i===0))return;setPrivateView(i===0);setDraftLink('');setSelected('');setRevision(0);
+        const url=new URL(window.location.href);for(const key of ['proposal','revision','ownerDraft'])url.searchParams.delete(key);window.history.replaceState(null,'',url);}}>{name}</button>)}</nav>}
+    {showFiles?<OwnerDocumentDrafts token={token} initialId={draftLink} attempted={attemptedDrafts}/>:<>
     <div className={styles.notice}><strong>Separate Marketing workspace</strong><p>Records and immutable revisions come from the dedicated Marketing API. Morten reviews each draft and can request changes, reject it or approve preparation. This screen has no send action.</p>{caps&&<small>Marketing role: {caps.role}</small>}</div>
     {error&&<p role="alert" className={styles.notice}>{error}</p>}
     <div className={styles.toolbar}><button onClick={()=>setRefresh(x=>x+1)} disabled={loading}>Refresh records</button>
@@ -83,6 +93,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0}:{token:st
         {selected?<ProposalDetail key={selected} token={token} id={selected} revision={revision} caps={caps} choose={r=>choose(selected,r)} refresh={()=>setRefresh(x=>x+1)}/>:<p>Select a proposal to inspect its evidence and review history.</p>}
       </article>
     </div>}
+    </>}
   </div>;
 }
 

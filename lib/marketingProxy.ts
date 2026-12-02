@@ -1,15 +1,22 @@
 // Fixed upstream + allowlisted operations. All Marketing authorization stays in
 // the dedicated API; this proxy forwards only the user's existing bearer token.
+import {draftId, exactKeys, MAX_PACKET, receiptValid,rowValid,verifyEmail,verifyPacket} from './marketingOwnerDraft.ts';
 const uuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const readRoute = new RegExp(`^(capabilities|proposals|proposals/${uuid}(?:/history|/revisions/[1-9][0-9]*(?:/(?:pdf|contact))?)?)$`);
 const ownerRoute = new RegExp(`^proposals/${uuid}/owner-reviews$`);
-const privateHeaders = { 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff' };
+const privateHeaders = { 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer' };
 function error(status:number, message:string) { return Response.json({error:message},{status,headers:privateHeaders}); }
-export async function proxyMarketing(request:Request, path:string[], options:{enabled:boolean;origin?:string;fetcher?:typeof fetch}) {
+export async function proxyMarketing(request:Request, path:string[], options:{enabled:boolean;ownerFiles?:boolean;origin?:string;fetcher?:typeof fetch}) {
   if (!options.enabled) return error(404,'Not found');
   const method = request.method;
   const route = path.join('/');
-  if (method === 'GET' ? !readRoute.test(route) : method === 'POST' ? !ownerRoute.test(route) : true) return error(404,'Not found');
+  const files=path[0]==='owner-drafts';
+  if(path.some(segment=>!segment || segment.includes('/'))) return error(404,'Not found');
+  if(files) {
+    const collection=path.length===1;
+    const record=(path.length===2 || (path.length===3 && path[2]==='pdf')) && draftId.test(path[1]);
+    if(!options.ownerFiles || !(method==='GET' && (collection || record) || method==='POST' && collection))return error(404,'Not found');
+  } else if (method === 'GET' ? !readRoute.test(route) : method === 'POST' ? !ownerRoute.test(route) : true) return error(404,'Not found');
   const authorization = request.headers.get('authorization');
   if (!authorization || !/^Bearer [A-Za-z0-9._~-]+$/.test(authorization)) return error(401,'Bearer authentication required');
   let origin:URL;
@@ -19,6 +26,11 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
     if (origin.protocol === 'http:' && !['127.0.0.1','localhost','[::1]'].includes(origin.hostname)) throw Error();
   } catch { return error(503,'Marketing API origin is not configured'); }
   const incoming = new URL(request.url), target = new URL(`/marketing/v1/${route}`,origin);
+  // Next can normalize the internal loopback URL to localhost; Host is the
+  // browser-facing authority. Never derive it from X-Forwarded-Host or Origin.
+  const sameOrigin=`${incoming.protocol}//${request.headers.get('host') || incoming.host}`;
+  if(files && ((request.headers.has('origin') && request.headers.get('origin')!==sameOrigin) ||
+    (request.headers.has('sec-fetch-site') && request.headers.get('sec-fetch-site')!=='same-origin')))return error(403,'Same-origin access required');
   for (const [key,value] of incoming.searchParams) {
     const history=route.endsWith('/history');
     if ((route !== 'proposals' && !history) || !['limit','offset'].includes(key) || !/^(0|[1-9]\d{0,9})$/.test(value) || target.searchParams.has(key)) return error(400,'Invalid query');
@@ -28,25 +40,47 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
   }
   let body:string | undefined;
   if(method === 'POST') {
-    if(request.headers.get('origin') !== `${incoming.protocol}//${request.headers.get('host') || incoming.host}`) return error(403,'Same-origin owner action required');
-    if(!request.headers.get('content-type')?.startsWith('application/json')) return error(415,'JSON required');
-    if(Number(request.headers.get('content-length') || 0) > 16000) return error(413,'Owner decision is too large');
-    const bytes = await boundedBytes(request,16000).catch(()=>null);
-    if(!bytes) return error(413,'Owner decision is too large');
-    body = new TextDecoder().decode(bytes);
+    if(request.headers.get('origin') !== sameOrigin) return error(403,'Same-origin owner action required');
+    if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json' || request.headers.has('content-encoding')) return error(415,'JSON required');
+    const limit=files?MAX_PACKET:16000;
+    if(Number(request.headers.get('content-length') || 0) > limit) return error(413,'Request is too large');
+    const bytes = await boundedBytes(request,limit).catch(()=>null);
+    if(!bytes) return error(413,'Request is too large');
     try {
+      body = new TextDecoder('utf-8',{fatal:true}).decode(bytes);
       const value = JSON.parse(body);
-      if (!value || Object.keys(value).sort().join('|') !== ['idempotency_key','expected_state_version','revision','content_sha256','decision','comments'].sort().join('|') || !['APPROVE','REJECT','REQUEST_CHANGES'].includes(value.decision)) return error(400,'Invalid owner decision');
-    } catch { return error(400,'Invalid JSON'); }
+      if(files) { await verifyPacket(value); body=JSON.stringify(value); }
+      else if (!value || Object.keys(value).sort().join('|') !== ['idempotency_key','expected_state_version','revision','content_sha256','decision','comments'].sort().join('|') || !['APPROVE','REJECT','REQUEST_CHANGES'].includes(value.decision)) return error(400,'Invalid owner decision');
+    } catch { return error(400,'Invalid owner request'); }
   }
   try {
+    if(files) {
+      const caps=await (options.fetcher||fetch)(new URL('/marketing/v1/capabilities',origin),{method:'GET',headers:{Authorization:authorization},cache:'no-store',redirect:'error',signal:AbortSignal.any([request.signal,AbortSignal.timeout(10000)])});
+      if(!caps.ok)return error(caps.status===401?401:403,'Owner access required');
+      const v=JSON.parse(new TextDecoder().decode(await boundedBytes(caps,16000)));
+      if(v?.enabled!==true || v.send_authorized!==false || !Array.isArray(v.capabilities) || !v.capabilities.includes('marketing.owner.upload'))return error(403,'Owner access required');
+    }
     const response = await (options.fetcher || fetch)(target,{method,headers:{Authorization:authorization,...(body ? {'Content-Type':'application/json'} : {})},body,cache:'no-store',redirect:'manual',signal:AbortSignal.any([request.signal,AbortSignal.timeout(15000)])});
     if(response.status >= 300 && response.status < 400) return error(502,'Unexpected API redirect');
+    if(files && !response.ok)return error(response.status,'Private draft request failed');
     const isPdf = route.endsWith('/pdf') && response.ok;
     const type = response.headers.get('content-type') || '';
     if(isPdf ? !type.startsWith('application/pdf') : !type.includes('application/json')) return error(502,'Unexpected API response');
     const bytes = await boundedBytes(response,isPdf ? 2*1024*1024 : 3*1024*1024);
-    return new Response(bytes,{status:response.status,headers:{...privateHeaders,'Content-Type':isPdf ? 'application/pdf' : 'application/json',...(isPdf ? {'Content-Disposition':'inline; filename="proposal.pdf"','Content-Security-Policy':"sandbox"} : {})}});
+    if(files && !isPdf){
+      const v=JSON.parse(new TextDecoder().decode(bytes));
+      const row=['draft_id','status','company','title','created_at'], receipt=['draft_id','status','send_authorized','email_sha256','pdf_sha256'];
+      if(method==='POST'){
+        const p=JSON.parse(body!);
+        if(!exactKeys(v,receipt)||!receiptValid(v,p.draft_id)||v.pdf_sha256!==p.pdf_sha256||v.email_sha256!==p.email_sha256)return error(502,'Invalid write receipt');
+      }else if(path.length===1){
+        if(!exactKeys(v,['items'])||!Array.isArray(v.items)||!v.items.every((r:Parameters<typeof rowValid>[0])=>exactKeys(r,row)&&rowValid(r)))return error(502,'Invalid private draft list');
+      }else{
+        if(!exactKeys(v,[...receipt,'company','title','email_text','created_at'])||!receiptValid(v,path[1])||!rowValid(v))return error(502,'Invalid private draft detail');
+        await verifyEmail(v.email_text,v.email_sha256);
+      }
+    }
+    return new Response(bytes,{status:response.status,headers:{...privateHeaders,'Content-Type':isPdf ? 'application/pdf' : 'application/json',...(isPdf ? {'Content-Disposition':(files?'attachment':'inline')+'; filename="proposal.pdf"','Content-Security-Policy':"sandbox; default-src 'none'"} : {})}});
   } catch { return error(502,'Marketing API unavailable; reconcile current state before retrying an owner action'); }
 }
 async function boundedBytes(source:Request | Response, limit:number):Promise<Uint8Array<ArrayBuffer>> {

@@ -1,4 +1,9 @@
 .root { min-width: 0; font-size: 14px; }
+.views {display:flex;gap:8px;border-bottom:1px solid var(--gl-hairline);margin:12px 0}
+.root .views button {border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent}
+.root .views button[aria-pressed=true] {border-color:var(--gl-green);color:var(--gl-green);font-weight:600}
+.toolbar svg {display:inline-block;vertical-align:middle}
+.pdfCanvas {display:block;max-width:100%;height:auto;margin:8px auto;border:1px solid var(--gl-hairline)}
 .root h2 { font-size: 20px; font-weight: 600; margin: 8px 0; }
 .root h3 { font-size: 16px; font-weight: 600; margin: 8px 0 12px; }
 .root h4 { font-weight: 600; margin-top: 16px; }
