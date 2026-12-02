@@ -1,6 +1,6 @@
 export const MAX_PACKET = 3 * 1024 * 1024;
 export const MAX_PDF = 2 * 1024 * 1024;
-export const draftId = /^[a-f\d]{8}-[a-f\d]{4}-[1-8][a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i;
+export const draftId = /^[a-f\d]{8}-[a-f\d]{4}-[1-8][a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/;
 const hex = /^[a-f\d]{64}$/;
 const fields = ['draft_id','company','title','email_text','email_sha256','pdf_base64','pdf_sha256'];
 export type Packet = Record<'draft_id'|'company'|'title'|'email_text'|'email_sha256'|'pdf_base64'|'pdf_sha256',string>;

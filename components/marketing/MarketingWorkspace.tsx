@@ -74,12 +74,15 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   const loading=!error&&(!access||!list);
   const choose=(id:string,rev=0)=>{setSelected(id);setRevision(rev);const url=new URL(window.location.href);url.searchParams.set('proposal',id);if(rev)url.searchParams.set('revision',String(rev));else url.searchParams.delete('revision');window.history.replaceState(null,'',url);};
   const filtered=items.filter(item=>(sector==='all'||item.sector===sector)&&(reviewFilter==='all'||item.owner_review_status===reviewFilter));
+  const switchView=(files:boolean)=>{
+    setPrivateView(files);setDraftLink('');setSelected('');setRevision(0);
+    const url=new URL(window.location.href);for(const key of ['proposal','revision','ownerDraft'])url.searchParams.delete(key);window.history.replaceState(null,'',url);
+  };
+  if(showFiles)return <OwnerDocumentDrafts token={token} initialId={draftLink} attempted={attemptedDrafts} onProposals={()=>switchView(false)}/>;
   return <div className={styles.root}>
     <WorkspaceHeader><h1>{showFiles?'Marketing drafts':'Marketing proposals'}</h1><span className={styles.badge}>Drafts · sending unavailable</span></WorkspaceHeader>
     {ownerTab&&<nav aria-label="Marketing views" className={styles.views}>{['Private drafts','Marketing proposals'].map((name,i)=><button type="button" key={name}
-      aria-pressed={privateView===(i===0)} onClick={()=>{if(privateView===(i===0))return;setPrivateView(i===0);setDraftLink('');setSelected('');setRevision(0);
-        const url=new URL(window.location.href);for(const key of ['proposal','revision','ownerDraft'])url.searchParams.delete(key);window.history.replaceState(null,'',url);}}>{name}</button>)}</nav>}
-    {showFiles?<OwnerDocumentDrafts token={token} initialId={draftLink} attempted={attemptedDrafts}/>:<>
+      aria-pressed={privateView===(i===0)} onClick={()=>{if(privateView!==(i===0))switchView(i===0);}}>{name}</button>)}</nav>}
     <div className={styles.notice}><strong>Separate Marketing workspace</strong><p>Records and immutable revisions come from the dedicated Marketing API. Morten reviews each draft and can request changes, reject it or approve preparation. This screen has no send action.</p>{caps&&<small>Marketing role: {caps.role}</small>}</div>
     {error&&<p role="alert" className={styles.notice}>{error}</p>}
     <div className={styles.toolbar}><button onClick={()=>setRefresh(x=>x+1)} disabled={loading}>Refresh records</button>
@@ -93,7 +96,6 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
         {selected?<ProposalDetail key={selected} token={token} id={selected} revision={revision} caps={caps} choose={r=>choose(selected,r)} refresh={()=>setRefresh(x=>x+1)}/>:<p>Select a proposal to inspect its evidence and review history.</p>}
       </article>
     </div>}
-    </>}
   </div>;
 }
 

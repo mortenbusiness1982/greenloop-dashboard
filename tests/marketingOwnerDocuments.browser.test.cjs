@@ -7,15 +7,16 @@ const {createHash}=require('node:crypto');
 const fs=require('node:fs/promises');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const hash=s=>createHash('sha256').update(s).digest('hex');
-function fixturePdf(){
-  const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>'];
+function fixturePdf(count=1){
+  const kids=Array.from({length:count},(_,i)=>(i+3)+' 0 R').join(' ');
+  const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count '+count+' /Kids ['+kids+'] >>',
+    ...Array(count).fill('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents '+(3+count)+' 0 R >>')];
   const stream='0 0.6 0 rg 10 10 100 100 re f\n';
   objects.push('<< /Length '+stream.length+' >>\nstream\n'+stream+'endstream');
   let out='%PDF-1.4\n';const offsets=[0];
   for(const [i,obj] of objects.entries()){offsets.push(out.length);out+=(i+1)+' 0 obj\n'+obj+'\nendobj\n';}
   const xref=out.length;
-  out+='xref\n0 5\n0000000000 65535 f \n'+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF';
+  out+='xref\n0 '+offsets.length+'\n0000000000 65535 f \n'+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+offsets.length+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF';
   return Buffer.from(out);
 }
 const listen=async s=>{s.listen(0,'127.0.0.1');await once(s,'listening');return s.address().port;};
@@ -64,10 +65,40 @@ async function main(){
       return route.continue();
     });
     await page.addInitScript(t=>{localStorage.setItem('greenloop_jwt',t);},owner);
-    await page.goto(origin+'/admin/marketing');
+    const response=await page.goto(origin+'/admin/marketing');
+    assert.equal(response.headers()['x-frame-options'],'DENY');assert.match(response.headers()['content-security-policy'],/frame-ancestors 'none'/);
+    const other=await fetch(origin+'/admin/outreach');assert.notEqual(other.headers.get('x-frame-options'),'DENY');assert.doesNotMatch(other.headers.get('content-security-policy')||'',/frame-ancestors 'none'/);
+    const denied=page.waitForEvent('console',m=>/frame-ancestors|refused to display.*frame/i.test(m.text()));
+    await page.evaluate(()=>{const frame=document.createElement('iframe');frame.id='frame-probe';frame.src='/admin/marketing';document.body.appendChild(frame);});
+    await denied;await page.locator('#frame-probe').evaluate(f=>f.remove());
     const file=page.getByLabel('Choose draft packet'),confirm=page.getByRole('button',{name:'Confirm private draft upload'});
     const choose=v=>file.setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(v))});
     const posts=()=>calls.filter(([m])=>m==='POST').length;
+    const upper={...packet,draft_id:'AAAAAAAA-1111-4111-8111-111111111111'};
+    await choose(upper);await page.getByText('Invalid packet values.').waitFor();
+    assert.equal(await confirm.count(),0);await page.getByRole('button',{name:'Back to drafts'}).click();
+    const upperReply=await fetch(origin+'/api/marketing/owner-drafts',{method:'POST',headers:{origin,authorization:'Bearer '+owner,'content-type':'application/json'},body:JSON.stringify(upper)});
+    assert.equal(upperReply.status,400);
+    const withPdf=b=>({...packet,pdf_sha256:hash(b),pdf_base64:b.toString('base64')});
+    for(const [b,msg] of [[Buffer.from('%PDF-1.4\n'+'incomplete '.repeat(16)+'\n%%EOF'),'This PDF could not be fully previewed.'],[fixturePdf(9),'PDF preview limited to eight pages.']]){
+      await choose(withPdf(b));await page.getByRole('alert').filter({hasText:msg}).waitFor();assert.equal(await confirm.isDisabled(),true);
+      await page.getByRole('button',{name:'Cancel',exact:true}).click();
+    }
+    const nextPage=page.getByRole('button',{name:'Next PDF page'}),previousPage=page.getByRole('button',{name:'Previous PDF page'});
+    await choose(withPdf(fixturePdf(2)));await page.getByText('Pages previewed: 1 / 2').waitFor();assert.equal(await confirm.isDisabled(),true);
+    await nextPage.click();await page.getByText('Pages previewed: 2 / 2').waitFor();assert.equal(await confirm.isEnabled(),true);
+    await page.evaluate(()=>{window.repaintGuard=[];new MutationObserver(()=>{
+      if([...document.querySelectorAll('[role=status]')].some(s=>s.textContent==='Rendering page…')){
+        const b=[...document.querySelectorAll('button')].find(x=>x.textContent==='Confirm private draft upload');if(b)window.repaintGuard.push(b.disabled);}
+    }).observe(document.querySelector('article'),{subtree:true,attributes:true,childList:true,characterData:true});});
+    await previousPage.click();await page.getByLabel('Proposal PDF page 1').waitFor();
+    const guard=await page.evaluate(()=>window.repaintGuard);assert.ok(guard.length&&guard.every(Boolean));
+    // Fail page two's real PDF.js canvas render after a formerly complete preview.
+    await page.evaluate(()=>{const target=document.querySelector('canvas'),original=target.getContext.bind(target);
+      target.getContext=(...args)=>{if(args[0]==='2d')throw Error('fixture: drawing context lost');return original(...args);};});
+    await nextPage.click();await page.getByRole('alert').filter({hasText:'This PDF could not be fully previewed.'}).waitFor();
+    assert.equal(await confirm.isDisabled(),true);assert.equal(await nextPage.isDisabled(),true);assert.equal(posts(),0);
+    await page.getByRole('button',{name:'Cancel',exact:true}).click();
     await choose({...packet,email_sha256:'0'.repeat(64)});await page.getByText('Email SHA-256 mismatch.').waitFor();await page.getByRole('button',{name:'Back to drafts'}).click();
     await choose({...packet,pdf_sha256:'0'.repeat(64)});await page.getByText('PDF SHA-256 mismatch.').waitFor();await page.getByRole('button',{name:'Back to drafts'}).click();
     await choose(packet);await page.waitForFunction(()=>document.querySelector('canvas')?.getContext('2d').getImageData(60,300,1,1).data[1]>0);
