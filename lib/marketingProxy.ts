@@ -2,20 +2,24 @@
 // the dedicated API; this proxy forwards only the user's existing bearer token.
 import {draftId, exactKeys, MAX_PACKET, receiptValid,rowValid,verifyEmail,verifyPacket} from './marketingOwnerDraft.ts';
 import {isFilingQueue,validCampaign} from './marketingQueue.ts';
+import {batchHash,batchList,batchRow,batchTurn} from './marketingBatch.ts';
 const uuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const readRoute = new RegExp(`^(capabilities|proposals|proposals/${uuid}(?:/history|/revisions/[1-9][0-9]*(?:/(?:pdf|contact))?)?)$`);
 const ownerRoute = new RegExp(`^proposals/${uuid}/owner-reviews$`);
 const filingRoute = new RegExp(`^proposals/${uuid}/queue$`);
 const privateHeaders = { 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer' };
 function error(status:number, message:string) { return Response.json({error:message},{status,headers:privateHeaders}); }
-export async function proxyMarketing(request:Request, path:string[], options:{enabled:boolean;ownerFiles?:boolean;agentDraftRead?:boolean;origin?:string;fetcher?:typeof fetch}) {
+export async function proxyMarketing(request:Request, path:string[], options:{enabled:boolean;ownerFiles?:boolean;agentDraftRead?:boolean;batchStaging?:boolean;origin?:string;fetcher?:typeof fetch}) {
   if (!options.enabled) return error(404,'Not found');
   const method = request.method;
   const route = path.join('/');
   const search=route==='proposals/search' && method==='POST';
   const files=path[0]==='owner-drafts';
+  const batch=path[0]==='batch-requests';
   if(path.some(segment=>!segment || segment.includes('/'))) return error(404,'Not found');
-  if(files) {
+  if(batch){
+    if(!options.batchStaging||!(method==='GET'&&path.length===1||method==='POST'&&path.length===3&&batchTurn(path[1])&&path[2]==='confirm'))return error(404,'Not found');
+  }else if(files) {
     const collection=path.length===1;
     const record=(path.length===2 || (path.length===3 && path[2]==='pdf')) && draftId.test(path[1]);
     if(!(method==='GET' && (options.agentDraftRead || options.ownerFiles) && (collection || record) || method==='POST' && options.ownerFiles && collection))return error(404,'Not found');
@@ -32,7 +36,7 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
   // Next can normalize the internal loopback URL to localhost; Host is the
   // browser-facing authority. Never derive it from X-Forwarded-Host or Origin.
   const sameOrigin=`${incoming.protocol}//${request.headers.get('host') || incoming.host}`;
-  if(files && ((request.headers.has('origin') && request.headers.get('origin')!==sameOrigin) ||
+  if((files||batch) && ((request.headers.has('origin') && request.headers.get('origin')!==sameOrigin) ||
     (request.headers.has('sec-fetch-site') && request.headers.get('sec-fetch-site')!=='same-origin')))return error(403,'Same-origin access required');
   for (const [key,value] of incoming.searchParams) {
     const history=route.endsWith('/history');
@@ -57,7 +61,10 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
     try {
       body = new TextDecoder('utf-8',{fatal:true}).decode(bytes);
       const value = JSON.parse(body);
-      if(files) { await verifyPacket(value); body=JSON.stringify(value); }
+      if(batch){
+        if(!exactKeys(value,['scope_sha256'])||!batchHash(value.scope_sha256))return error(400,'Invalid batch confirmation');
+        body=JSON.stringify({scope_sha256:value.scope_sha256});
+      }else if(files) { await verifyPacket(value); body=JSON.stringify(value); }
       else if(search){
         if(!value || !(value.q || value.campaign || value.queue_state) ||
           !Object.entries(value).every(([k,v])=>k==='q' ? typeof v==='string' && v.length<=160 && !!v.trim() && !/[\p{Cc}\p{Cf}]/u.test(v) : k==='campaign' ? validCampaign(v) && !!v.trim() : (k==='limit'||k==='offset'?
@@ -72,19 +79,27 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
     } catch { return error(400,'Invalid owner request'); }
   }
   try {
-    if(files) {
+    if(files||batch) {
       const caps=await (options.fetcher||fetch)(new URL('/marketing/v1/capabilities',origin),{method:'GET',headers:{Authorization:authorization},cache:'no-store',redirect:'error',signal:AbortSignal.any([request.signal,AbortSignal.timeout(10000)])});
       if(!caps.ok)return error(caps.status===401?401:403,'Owner access required');
       const v=JSON.parse(new TextDecoder().decode(await boundedBytes(caps,16000)));
-      if(v?.enabled!==true || v.send_authorized!==false || !Array.isArray(v.capabilities) || !(options.ownerFiles && v.capabilities.includes('marketing.owner.upload') || method==='GET' && options.agentDraftRead && v.capabilities.includes('marketing.owner.drafts.read')))return error(403,'Owner access required');
+      if(v?.enabled!==true || v.send_authorized!==false || !Array.isArray(v.capabilities) || !(batch?v.capabilities.includes('marketing.batch.confirm'):
+        options.ownerFiles && v.capabilities.includes('marketing.owner.upload') || method==='GET' && options.agentDraftRead && v.capabilities.includes('marketing.owner.drafts.read')))return error(403,'Owner access required');
     }
     const response = await (options.fetcher || fetch)(target,{method,headers:{Authorization:authorization,...(body ? {'Content-Type':'application/json'} : {})},body,cache:'no-store',redirect:'manual',signal:AbortSignal.any([request.signal,AbortSignal.timeout(15000)])});
     if(response.status >= 300 && response.status < 400) return error(502,'Unexpected API redirect');
     if(files && !response.ok)return error(response.status,'Private draft request failed');
+    if(batch&&!response.ok)return error(response.status,'Batch request not confirmed');
     const isPdf = route.endsWith('/pdf') && response.ok;
     const type = response.headers.get('content-type') || '';
     if(isPdf ? !type.startsWith('application/pdf') : !type.includes('application/json')) return error(502,'Unexpected API response');
     const bytes = await boundedBytes(response,isPdf ? 2*1024*1024 : 3*1024*1024);
+    if(batch){
+      const v:unknown=JSON.parse(new TextDecoder().decode(bytes));
+      const valid=method==='GET'?batchList(v):batchRow(v)&&v.turn_id===path[1]&&v.status==='confirmed'&&v.scope_sha256===JSON.parse(body!).scope_sha256;
+      if(!valid)return error(502,'Invalid batch response');
+      return Response.json(v,{status:response.status,headers:privateHeaders});
+    }
     if(files && !isPdf){
       const v=JSON.parse(new TextDecoder().decode(bytes));
       const row=['draft_id','status','company','title','created_at'], receipt=['draft_id','status','send_authorized','email_sha256','pdf_sha256'];

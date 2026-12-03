@@ -3,7 +3,7 @@ import { useLayoutEffect,useRef,useState } from 'react';
 import { marketingRequest } from '@/lib/marketingApi';
 import styles from './MarketingWorkspace.module.css';
 export type OwnerReviewContext = {proposal_id:string;revision:number;content_sha256:string;state_version:number;owner_review_status:string};
-export default function MarketingOwnerReview({token,context,allowed,current,verified,onSaved}:{token:string;context:OwnerReviewContext;allowed:boolean;current:boolean;verified:boolean;onSaved:()=>void}) {
+export default function MarketingOwnerReview({token,context,allowed,current,verified,internalOnly,es,onSaved}:{token:string;context:OwnerReviewContext;allowed:boolean;current:boolean;verified:boolean;internalOnly:boolean;es:boolean;onSaved:()=>void}) {
   const pending=useRef<AbortController|null>(null);
   useLayoutEffect(()=>()=>pending.current?.abort(),[]);
   const [decision,setDecision]=useState('REQUEST_CHANGES');
@@ -12,14 +12,15 @@ export default function MarketingOwnerReview({token,context,allowed,current,veri
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState('');
   const [uncertain,setUncertain]=useState(false);
-  const canApprove=verified && context.owner_review_status !== 'APPROVED_FOR_PREPARATION';
+  const canApprove=!internalOnly && verified && context.owner_review_status !== 'APPROVED_FOR_PREPARATION';
+  const permitted=(value:string)=>value==='REQUEST_CHANGES'||value==='REJECT'||(value==='APPROVE'&&canApprove);
   if(!allowed) return <section><h3>Owner review</h3><p>This account has no Marketing owner-review capability.</p></section>;
   if(!current) return <section><h3>Owner review</h3><p>Historical revision — owner actions are available only on the current revision.</p></section>;
-  return <section><h3>Owner review · separate from sending</h3><p>Approval records preparation approval for this exact revision. It cannot send email or authorize sending.</p>
-    <p>Current owner state: <strong>{context.owner_review_status}</strong></p>
-    {!canApprove && <p>{verified?'This revision already has preparation approval.':'Recipient verification is incomplete on this revision.'}</p>}
+  return <section><h3>{es?'Revisión del responsable · sin envío':'Owner review · separate from sending'}</h3>{!internalOnly&&<p>Approval records preparation approval for this exact revision. It cannot send email or authorize sending.</p>}
+    <p>{es?'Estado de revisión actual:':'Current owner state:'} <strong>{context.owner_review_status}</strong></p>
+    {!internalOnly && !canApprove && <p>{verified?'This revision already has preparation approval.':'Recipient verification is incomplete on this revision.'}</p>}
     <form onSubmit={async event=>{
-      event.preventDefault(); if(busy || uncertain || !comments.trim() || (decision==='APPROVE' && !canApprove)) return;
+      event.preventDefault(); if(busy || uncertain || !comments.trim() || !permitted(decision)) return;
       if(!confirm) {setConfirm(true);return;}
       if(pending.current)return;
       const controller=new AbortController();pending.current=controller;setBusy(true);setMessage('');
@@ -35,11 +36,11 @@ export default function MarketingOwnerReview({token,context,allowed,current,veri
       } finally {pending.current=null;if(!controller.signal.aborted)setBusy(false);}
     }}>
       <fieldset disabled={busy || uncertain}>
-        <label>Decision<select aria-label="Decision" value={decision} onChange={e=>{setDecision(e.target.value);setConfirm(false);}}><option value="REQUEST_CHANGES">Request changes</option><option value="REJECT">Reject proposal</option><option value="APPROVE" disabled={!canApprove}>Approve for preparation only</option></select></label>
-        <label>Owner comments<textarea aria-label="Owner comments" value={comments} maxLength={4000} rows={4} required onChange={e=>{setComments(e.target.value);setConfirm(false);}} /></label>
-        {confirm && <div className={styles.notice}>Confirm <strong>{decision}</strong> for revision {context.revision}, state {context.state_version}.<br/><code>{context.content_sha256}</code><p>{comments}</p></div>}
-        <button type="submit" disabled={!comments.trim() || (decision==='APPROVE' && !canApprove)}>{busy ? 'Saving…':confirm ? 'Confirm owner decision':'Review decision'}</button>
-        {confirm && <button type="button" onClick={()=>setConfirm(false)}>Cancel</button>}
+        <label>{es?'Decisión':'Decision'}<select aria-label={es?'Decisión':'Decision'} value={decision} onChange={e=>{setDecision(e.target.value);setConfirm(false);}}><option value="REQUEST_CHANGES">{es?'Solicitar correcciones':'Request changes'}</option><option value="REJECT">{es?'Rechazar propuesta':'Reject proposal'}</option>{!internalOnly&&<option value="APPROVE" disabled={!canApprove}>Approve for preparation only</option>}</select></label>
+        <label>{es?'Comentarios del responsable':'Owner comments'}<textarea value={comments} maxLength={4000} rows={4} required onChange={e=>{setComments(e.target.value);setConfirm(false);}} /></label>
+        {confirm && <div className={styles.notice}>{es?'Confirmar':'Confirm'} <strong>{decision}</strong> {es?'para la revisión':'for revision'} {context.revision}, {es?'estado':'state'} {context.state_version}.<br/><code>{context.content_sha256}</code><p>{comments}</p></div>}
+        <button type="submit" disabled={!comments.trim() || !permitted(decision)}>{busy ? (es?'Guardando…':'Saving…'):confirm ? (es?'Confirmar decisión':'Confirm owner decision'):(es?'Revisar decisión':'Review decision')}</button>
+        {confirm && <button type="button" onClick={()=>setConfirm(false)}>{es?'Cancelar':'Cancel'}</button>}
       </fieldset>
     </form>
     {message && <p role="status">{message}</p>}

@@ -1,10 +1,28 @@
 'use client';
 import type { MarketingContent } from '@/lib/marketingApi';
 import styles from './MarketingWorkspace.module.css';
-export default function MarketingRevisionContent({content,emailOnly=false,privateContact=false}:{content:MarketingContent;emailOnly?:boolean;privateContact?:boolean}) {
-  if(emailOnly)return <section lang="es" id="marketing-email"><h3>Email · draft</h3><strong>{content.email.subject}</strong>
-    <p className={styles.email} data-marketing-email>{content.email.body}</p>
-    <details><summary>HTML source</summary><pre className={styles.email}>{content.email.html}</pre></details></section>;
+export default function MarketingRevisionContent({content,emailOnly=false,privateContact=false,internalOnly=false,es=false}:{content:MarketingContent;emailOnly?:boolean;privateContact?:boolean;internalOnly?:boolean;es?:boolean}) {
+  const email=content.email;
+  if(emailOnly)return <section id="marketing-email"><h3>{es?'Correo · borrador':'Email · draft'}</h3>{email?.subject&&<strong>{email.subject}</strong>}
+    {email?.body&&<p className={styles.email} data-marketing-email>{email.body}</p>}
+    {email?.html&&<details><summary>{es?'Código HTML':'HTML source'}</summary><pre className={styles.email}>{email.html}</pre></details>}
+    {content.internal_only&&content.email_text&&<details><summary>{es?'Correo original':'Original email text'}</summary><pre className={styles.email}>{content.email_text}</pre></details>}
+    {!email?.body&&!email?.html&&<p>{es?'No consta el contenido del correo en esta revisión.':'No email content recorded on this revision.'}</p>}</section>;
+  if(internalOnly || content.internal_only)return <>
+    <section><h3>{es?'Destinatario':'Recipient'}</h3><p>{content.contact&&'email_status' in content.contact&&content.contact.email_status==='verified'
+      ? (es?'Estado del correo en Apollo: verificado. No autorizado para contacto comercial.':'Apollo email status: verified. Not cleared for outreach.')
+      : (es?'No autorizado para contacto comercial.':'Not cleared for outreach.')}</p>
+      <dl className={styles.facts}>{[
+        [es?'Nombre observado':'Observed name',content.contact?.display_name],
+        [es?'Cargo observado':'Observed role',content.contact?.decision_role],
+        [es?'Fecha de observación':'Observed at',content.contact?.observed_at],
+        [es?'Fecha de verificación registrada':'Recorded verification date',content.contact?.verified_at]
+      ].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||(es?'No consta':'Not recorded')}</dd></div>)}</dl></section>
+    {'stage_receipts' in content&&<section><h3>{es?'Fuente del agente':'Agent source'}</h3>
+      <p>{content.evidence.fact}</p><p>{content.evidence.url}</p><small>{content.evidence.retrieved_at}</small>
+      <details><summary>{es?'Plantilla y comprobantes SHA-256':'Template and receipt hashes'}</summary>
+        <dl className={styles.facts}>{Object.entries({[es?'Plantilla':'Template']:content.template_sha256,Playbook:content.playbook_sha256,...content.stage_receipts}).map(([label,value])=><div key={label}><dt>{label}</dt><dd><code>{value}</code></dd></div>)}</dl></details></section>}
+  </>;
   return <>
     <section><h3>Company & contact evidence</h3><dl className={styles.facts}>
       <div><dt>Company</dt><dd>{content.company.name} · {content.company.domain}</dd></div>
