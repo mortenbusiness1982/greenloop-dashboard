@@ -45,4 +45,21 @@ test('free text only in same-origin JSON search, never in the upstream URL',asyn
   assert.equal((await search({q:'private'},'https://else.invalid')).status,403);
   for(const body of [{q:''},{q:'a',recipient_ref:'x'},{q:'a',offset:-1},{q:'a',decision:'APPROVE'}])assert.equal((await search(body)).status,400);
   assert.equal((await search({q:'Empresa & Socios',limit:50,offset:0,sector:'education'},origin,true)).status,200);
+  assert.equal((await search({campaign:'Piloto',queue_state:'saved_for_later'},origin,true)).status,200);
+  assert.equal((await request('proposals','?campaign=Piloto')).status,400);
+  assert.equal((await search({campaign:'\u200b'})).status,400);
+  assert.equal((await search({campaign:'Piloto',queue_state:'approved'})).status,400);
+});
+
+test('filing forwards only the exact owner operation; it has no send or approval field',async()=>{
+  const path=base+'/queue',body={expected_state_version:2,campaign:'Piloto',queue_state:'ready_to_send'};
+  async function post(data,from=origin,ok=false){
+    return proxyMarketing(new Request(origin+'/'+path,{method:'POST',headers:{authorization:'Bearer fixture',
+      origin:from,'content-type':'application/json'},body:JSON.stringify(data)}),path.split('/'),{origin,enabled:true,
+      fetcher:(url,init)=>{assert.ok(ok);assert.equal(url.href,origin+'/marketing/v1/'+path);assert.deepEqual(JSON.parse(init.body),body);return Response.json({});}});
+  }
+  assert.equal((await post(body,origin,true)).status,200);
+  assert.equal((await post(body,'https://else.invalid')).status,403);
+  for(const bad of [{...body,send_authorized:true},{...body,decision:'APPROVE'},{...body,expected_state_version:0},
+    {...body,queue_state:'sent'},{...body,campaign:'x'.repeat(101)}])assert.equal((await post(bad)).status,400);
 });

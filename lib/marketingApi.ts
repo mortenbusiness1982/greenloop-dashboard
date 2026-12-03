@@ -1,4 +1,5 @@
 import { getToken } from '@/lib/auth';
+import type {FilingQueue} from './marketingQueue';
 export type MarketingContent = {
   lead_id:string; company:{name:string;domain:string};sector:string;proposal_type:'INITIAL'|'FOLLOW_UP';commercial_stage:string;synthetic_fixture:boolean;
   contact:{recipient_ref:string;display_name:string;decision_role:string;email_sha256:string;verified_at:string;verification_evidence_sha256:string;affiliation_verified:boolean;decision_role_verified:boolean;suppression_clear:boolean;dedupe_clear:boolean};
@@ -29,7 +30,7 @@ export async function marketingPdf(token:string,path:string,signal:AbortSignal):
   if(!response.ok) throw Error(`PDF access failed (${response.status})`);
   const bytes=await response.arrayBuffer();checkSession(token,signal);return bytes;
 }
-export type MarketingState = {proposal_id:string;revision:number;content_sha256:string;state_version:number;status:'drafted';mike_verdict:string|null;owner_review_status:string;send_authorized:false};
+export type MarketingState = {proposal_id:string;revision:number;content_sha256:string;state_version:number;status:'drafted';mike_verdict:string|null;owner_review_status:string;send_authorized:false;queue_state?:FilingQueue;campaign?:string};
 export type MarketingSummary = MarketingState & {lead_id:string;company:{name:string;domain:string};sector:string;commercial_stage:string;synthetic_fixture:boolean;
   recipient?:{display_name:string;decision_role:string;verified_at:string}|null;email_subject?:string|null;
   proposal_type?:MarketingContent['proposal_type'];created_at?:string;updated_at?:string};

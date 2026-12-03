@@ -10,6 +10,8 @@ import MarketingRevisionContent from './MarketingRevisionContent';
 import MarketingStoredPdf from './MarketingStoredPdf';
 import OwnerDocumentDrafts from './OwnerDocumentDrafts';
 import MarketingOwnerReview from './MarketingOwnerReview';
+import MarketingFiling from './MarketingFiling';
+import {filingQueues,queueLabels,type FilingQueue} from '@/lib/marketingQueue';
 import styles from './MarketingWorkspace.module.css';
 
 function EventHistory({events,owner=false}:{events:MarketingEvent[];owner?:boolean}) {
@@ -67,6 +69,8 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   const {language}=useDashboardLanguage(),tr=(en:string,es:string)=>language==='es'?es:en;
   const [offset,setOffset]=useState(0),[sector,setSector]=useState(''),[reviewFilter,setReviewFilter]=useState('');
   const [query,setQuery]=useState(''),[search,setSearch]=useState('');
+  const [queue,setQueue]=useState<FilingQueue|'all'>('drafted');
+  const [campaignInput,setCampaignInput]=useState(''),[campaign,setCampaign]=useState('');
   const lastRow=useRef(''),queueScroll=useRef(0);
   const [refresh,setRefresh]=useState(0);
   const access=useRead<MarketingCapabilities>(token,'capabilities',refresh);
@@ -75,10 +79,13 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   const canUpload=ownerFiles && caps?.enabled===true && caps.send_authorized===false && caps.capabilities.includes('marketing.owner.upload');
   const ownerTab=canUpload || agentDraftRead && caps?.enabled===true && caps.send_authorized===false && caps.capabilities.includes('marketing.owner.drafts.read');
   const showFiles=ownerTab && privateView;
-  const filters={...(sector?{sector}:{}),...(reviewFilter?{owner_review_status:reviewFilter}:{})};
+  const filing=!!allowed && caps?.capabilities.includes('marketing.owner.queue');
+  const filters={...(sector?{sector}:{}),...(reviewFilter?{owner_review_status:reviewFilter}:{}),...(filing&&queue!=='all'?{queue_state:queue}:{})};
+  const searchBody=search || filing&&campaign ? JSON.stringify({...(search?{q:search}:{}),...(filing&&campaign?{campaign}:{}),limit:50,offset,...filters}) : '';
   const params=new URLSearchParams({limit:'50',offset:String(offset),...filters});
-  const list=useRead<{items:MarketingSummary[];has_more?:boolean}>(token,allowed&&!showFiles&&!selected?
-    (search?'proposals/search':'proposals?'+params):'',refresh,search?JSON.stringify({q:search,limit:50,offset,...filters}):'');
+  const list=useRead<{items:MarketingSummary[];has_more?:boolean;queue_counts?:Record<FilingQueue,number>}>(token,allowed&&!showFiles&&!selected?
+    (searchBody?'proposals/search':'proposals?'+params):'',refresh,searchBody);
+  const counts=list?.data?.queue_counts;
   const items=Array.isArray(list?.data?.items)?list.data.items:[];
   let error=access?.error||list?.error;
   if(access&&!allowed)error=error||'Marketing access is unavailable';
@@ -103,15 +110,20 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
     {ownerTab&&<nav aria-label="Marketing views" className="flex border-b border-[var(--gl-hairline)]">
       <button className={tab(false)} onClick={()=>switchView(true)}>{tr('Private drafts','Borradores privados')}</button><span className={tab(true)} aria-current="page">{tr('Marketing proposals','Propuestas de marketing')}</span></nav>}
     {error&&<p role="alert" className={styles.notice}>{error}</p>}
-    {!selected&&allowed&&<><div className="flex items-center justify-between border-b border-[var(--gl-hairline)]"><span className={tab(true)}>{tr('Drafted','Borradores')}</span>
+    {!selected&&allowed&&<><div className="flex flex-wrap items-center justify-between border-b border-[var(--gl-hairline)]">
+      {filing?<nav aria-label="Marketing queues" className="flex flex-wrap">
+        {([...filingQueues,'all'] as const).map(q=><button key={q} type="button" className={tab(queue===q)} aria-pressed={queue===q} onClick={()=>{setOffset(0);setQueue(q);}}>
+          {q==='all'?tr('All statuses','Todos los estados'):queueLabels[q][language==='es'?1:0]} {q!=='all' && counts?.[q]}
+        </button>)}</nav>:<span className={tab(true)}>{tr('Drafted','Borradores')}</span>}
       <small className="text-[var(--gl-ink-muted)]">{tr('Preparation only · no send','Solo preparación · sin envío')}</small></div>
-      <form className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3" onSubmit={e=>{e.preventDefault();setOffset(0);setSearch(query.trim());}}>
+      <form className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" onSubmit={e=>{e.preventDefault();setOffset(0);setSearch(query.trim());setCampaign(campaignInput.trim());}}>
         <div className="flex min-w-0 gap-1"><input aria-label="Search proposals" type="search" maxLength={160} className={control} placeholder={tr('Search proposals','Buscar propuestas')} value={query} onChange={e=>{setQuery(e.target.value);if(!e.target.value){setSearch('');setOffset(0);}}}/>
           <button type="submit" className={iconButton+' shrink-0'} aria-label="Apply search" title="Apply search"><Search size={16}/></button></div>
         <label className="sr-only" htmlFor="marketing-sector">Sector</label><select className={control} id="marketing-sector" value={sector} onChange={e=>{setSector(e.target.value);setOffset(0);}}>
           <option value="">{tr('All sectors','Todos los sectores')}</option>{[...new Set([...(Array.isArray(caps?.sectors)?caps.sectors:[]),sector,...items.map(i=>i.sector)])].filter(s=>typeof s==='string'&&s).sort().map(s=><option key={s}>{s}</option>)}</select>
         <select className={control} aria-label="Owner status" value={reviewFilter} onChange={e=>{setReviewFilter(e.target.value);setOffset(0);}}>
-          <option value="">{tr('All owner states','Todos los estados de revisión')}</option>{['PENDING','CHANGES_REQUESTED','APPROVED_FOR_PREPARATION','REJECTED'].map(v=><option key={v} value={v}>{v.replaceAll('_',' ')}</option>)}</select></form>
+          <option value="">{tr('All owner states','Todos los estados de revisión')}</option>{['PENDING','CHANGES_REQUESTED','APPROVED_FOR_PREPARATION','REJECTED'].map(v=><option key={v} value={v}>{v.replaceAll('_',' ')}</option>)}</select>
+        {filing&&<input className={control} type="search" aria-label="Filter by campaign" placeholder={tr('Filter by campaign','Filtrar por campaña')} maxLength={100} value={campaignInput} onChange={e=>{setCampaignInput(e.target.value);if(!e.target.value){setCampaign('');setOffset(0);}}}/>}</form>
       <section className="overflow-hidden bg-[var(--gl-paper)]"><div className="flex items-center justify-between border-b border-[var(--gl-hairline)] p-4">
         <h2 className="text-sm font-semibold">{tr('Proposals','Propuestas')} · {loading?'…':items.length} {tr('on this page','en esta página')}</h2>
         <div className="flex items-center gap-2 text-xs"><button className={iconButton} aria-label="Previous page" disabled={!offset||loading} onClick={()=>setOffset(offset-50)}><ChevronLeft size={16}/></button>{offset/50+1}
@@ -123,7 +135,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
           {item.email_subject&&<span className="mt-1 block line-clamp-2 text-sm">{item.email_subject}</span>}
           <span className="mt-1 block break-words text-xs text-[var(--gl-ink-muted)]">{item.recipient?.display_name&&item.recipient.verified_at?
             [item.recipient.display_name,item.recipient.decision_role,tr('Verification recorded','Verificación registrada')].filter(Boolean).join(' · '):tr('Recipient verification unavailable','Verificación del destinatario no disponible')}</span>
-          <span className="mt-2 block text-xs">{[item.sector,item.proposal_type,'R'+item.revision,item.updated_at?.slice(0,10)||item.created_at?.slice(0,10),item.synthetic_fixture?'SYNTHETIC FIXTURE':''].filter(Boolean).join(' · ')}</span>
+          <span className="mt-2 block text-xs">{[item.sector,item.campaign,item.queue_state&&queueLabels[item.queue_state]?.[language==='es'?1:0],item.proposal_type,'R'+item.revision,item.updated_at?.slice(0,10)||item.created_at?.slice(0,10),item.synthetic_fixture?'SYNTHETIC FIXTURE':''].filter(Boolean).join(' · ')}</span>
         </button>)}</div></section></>}
     {selected&&allowed&&caps&&<><button className="inline-flex min-h-11 items-center gap-2 text-sm font-medium" onClick={()=>choose('')}><ArrowLeft size={16}/>{tr('Back to proposals','Volver a propuestas')}</button>
       <article className={styles.root+' '+styles.detail} aria-label="Persistent proposal details">
@@ -135,6 +147,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
 
 const historyLimit=10;
 function ProposalDetail({token,id,revision,caps,choose,refresh}:{token:string;id:string;revision:number;caps:MarketingCapabilities;choose:(r:number)=>void;refresh:()=>void}) {
+  const {language}=useDashboardLanguage();
   const [offset,setOffset]=useState(0);
   const base='proposals/'+id;
   const headRead=useRead<MarketingDetail>(token,base);
@@ -163,6 +176,7 @@ function ProposalDetail({token,id,revision,caps,choose,refresh}:{token:string;id
     <label>Immutable revision<select value={current.revision} onChange={e=>choose(Number(e.target.value))}>{numbers.map(n=><option key={n} value={n}>Revision {n}{n===detail.revision?' · current':''}</option>)}</select></label>
     <p>{current.created_at} · Task {current.task_id??'unavailable'}</p><code>{current.content_sha256}</code>
     <p>Current owner state: <strong>{detail.owner_review_status}</strong></p>
+    {!historical&&caps.capabilities.includes('marketing.owner.queue')&&<MarketingFiling key={detail.state_version} record={detail} token={token} es={language==='es'} refresh={refresh}/>}
     {historical&&<div className={styles.notice}>Historical immutable content. Current review states above refer to revision {detail.revision}; events below show their exact revision bindings.</div>}
     <nav aria-label="Proposal sections" className="grid grid-cols-2 border-b border-[var(--gl-hairline)] bg-[var(--gl-bg-cream)] sm:flex">
       {[['marketing-email','Email & PDF'],['marketing-recipient','Verification'],['marketing-owner-review','Owner review'],['marketing-history','History']].map(([key,label])=><a className="inline-flex min-h-11 items-center px-3 text-sm" href={'#'+key} key={key}>{label}</a>)}</nav>

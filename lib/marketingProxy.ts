@@ -1,9 +1,11 @@
 // Fixed upstream + allowlisted operations. All Marketing authorization stays in
 // the dedicated API; this proxy forwards only the user's existing bearer token.
 import {draftId, exactKeys, MAX_PACKET, receiptValid,rowValid,verifyEmail,verifyPacket} from './marketingOwnerDraft.ts';
+import {isFilingQueue,validCampaign} from './marketingQueue.ts';
 const uuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const readRoute = new RegExp(`^(capabilities|proposals|proposals/${uuid}(?:/history|/revisions/[1-9][0-9]*(?:/(?:pdf|contact))?)?)$`);
 const ownerRoute = new RegExp(`^proposals/${uuid}/owner-reviews$`);
+const filingRoute = new RegExp(`^proposals/${uuid}/queue$`);
 const privateHeaders = { 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer' };
 function error(status:number, message:string) { return Response.json({error:message},{status,headers:privateHeaders}); }
 export async function proxyMarketing(request:Request, path:string[], options:{enabled:boolean;ownerFiles?:boolean;agentDraftRead?:boolean;origin?:string;fetcher?:typeof fetch}) {
@@ -17,7 +19,7 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
     const collection=path.length===1;
     const record=(path.length===2 || (path.length===3 && path[2]==='pdf')) && draftId.test(path[1]);
     if(!(method==='GET' && (options.agentDraftRead || options.ownerFiles) && (collection || record) || method==='POST' && options.ownerFiles && collection))return error(404,'Not found');
-  } else if (method === 'GET' ? !readRoute.test(route) : method === 'POST' ? !search && !ownerRoute.test(route) : true) return error(404,'Not found');
+  } else if (method === 'GET' ? !readRoute.test(route) : method === 'POST' ? !search && !ownerRoute.test(route) && !filingRoute.test(route) : true) return error(404,'Not found');
   const authorization = request.headers.get('authorization');
   if (!authorization || !/^Bearer [A-Za-z0-9._~-]+$/.test(authorization)) return error(401,'Bearer authentication required');
   let origin:URL;
@@ -34,7 +36,7 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
     (request.headers.has('sec-fetch-site') && request.headers.get('sec-fetch-site')!=='same-origin')))return error(403,'Same-origin access required');
   for (const [key,value] of incoming.searchParams) {
     const history=route.endsWith('/history');
-    if(route==='proposals' && ['sector','owner_review_status'].includes(key)){
+    if(route==='proposals' && ['sector','owner_review_status','queue_state'].includes(key)){
       const valid=validFilter(key,value);
       if(!valid || target.searchParams.has(key))return error(400,'Invalid proposal filter');
       target.searchParams.set(key,value);continue;
@@ -57,10 +59,14 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
       const value = JSON.parse(body);
       if(files) { await verifyPacket(value); body=JSON.stringify(value); }
       else if(search){
-        if(!value || typeof value.q!=='string' || value.q.length>160 || !value.q.trim() || /[\p{Cc}\p{Cf}]/u.test(value.q) ||
-          !Object.entries(value).every(([k,v])=>k==='q' || (k==='limit'||k==='offset'?
+        if(!value || !(value.q || value.campaign || value.queue_state) ||
+          !Object.entries(value).every(([k,v])=>k==='q' ? typeof v==='string' && v.length<=160 && !!v.trim() && !/[\p{Cc}\p{Cf}]/u.test(v) : k==='campaign' ? validCampaign(v) && !!v.trim() : (k==='limit'||k==='offset'?
             typeof v==='number' && Number.isInteger(v) && v>=(k==='limit'?1:0) && v<=(k==='limit'?100:100000):validFilter(k,v))))
           return error(400,'Invalid proposal search');
+      }
+      else if(filingRoute.test(route)){
+        if(!value || !exactKeys(value,['expected_state_version','queue_state','campaign']) || !Number.isSafeInteger(value.expected_state_version) || value.expected_state_version<1 ||
+          !isFilingQueue(value.queue_state) || !validCampaign(value.campaign)) return error(400,'Invalid Marketing filing');
       }
       else if (!value || Object.keys(value).sort().join('|') !== ['idempotency_key','expected_state_version','revision','content_sha256','decision','comments'].sort().join('|') || !['APPROVE','REJECT','REQUEST_CHANGES'].includes(value.decision)) return error(400,'Invalid owner decision');
     } catch { return error(400,'Invalid owner request'); }
@@ -96,6 +102,7 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
   } catch { return error(502,'Marketing API unavailable; reconcile current state before retrying an owner action'); }
 }
 function validFilter(k:string,v:unknown){
+  if(k==='queue_state')return isFilingQueue(v);
   return typeof v==='string' && (k==='sector'?/^[a-z][a-z0-9-]{1,63}$/.test(v):k==='owner_review_status' &&
     ['PENDING','CHANGES_REQUESTED','REJECTED','APPROVED_FOR_PREPARATION'].includes(v));
 }
