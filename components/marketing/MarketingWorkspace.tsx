@@ -3,9 +3,9 @@ import {useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {getToken} from '@/lib/auth';
 import {WorkspaceHeader} from '@/components/crm/WorkspaceHeader';
 import {useDashboardLanguage} from '@/components/crm/DashboardLanguage';
-import {ArrowLeft,ChevronLeft,ChevronRight,RefreshCw,Search} from 'lucide-react';
+import {ArrowLeft,Archive,ChevronLeft,ChevronRight,Clock,FileText,RefreshCw,Search,Trash2,X} from 'lucide-react';
 import {badge,control,iconButton,tab} from './draftPresentation';
-import {marketingRequest,assertDraftOnly,type MarketingSummary,type MarketingDetail,type MarketingCapabilities,type MarketingEvent,type MarketingRevision,type MarketingHistory} from '@/lib/marketingApi';
+import {marketingRequest,assertDraftOnly,type MarketingState,type MarketingSummary,type MarketingDetail,type MarketingCapabilities,type MarketingEvent,type MarketingRevision,type MarketingHistory} from '@/lib/marketingApi';
 import MarketingRevisionContent from './MarketingRevisionContent';
 import MarketingStoredPdf from './MarketingStoredPdf';
 import OwnerDocumentDrafts from './OwnerDocumentDrafts';
@@ -75,6 +75,8 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   const [campaignInput,setCampaignInput]=useState(''),[campaign,setCampaign]=useState('');
   const lastRow=useRef(''),queueScroll=useRef(0);
   const [refresh,setRefresh]=useState(0);
+  const [checked,setChecked]=useState<Set<string>>(()=>new Set());
+  const [bulk,setBulk]=useState<{current:number;total:number}|null>(null),[bulkMsg,setBulkMsg]=useState('');
   const access=useRead<MarketingCapabilities>(token,'capabilities',refresh);
   const caps=access?.data;
   const batchOwner=batchStaging && caps?.enabled===true && caps.send_authorized===false && Array.isArray(caps.capabilities)&&caps.capabilities.includes('marketing.batch.confirm');
@@ -87,7 +89,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   const filters={...(sector?{sector}:{}),...(reviewFilter?{owner_review_status:reviewFilter}:{}),...(filing&&queue!=='all'?{queue_state:queue}:{})};
   const searchBody=search || filing&&campaign ? JSON.stringify({...(search?{q:search}:{}),...(filing&&campaign?{campaign}:{}),limit:50,offset,...filters}) : '';
   const params=new URLSearchParams({limit:'50',offset:String(offset),...filters});
-  const list=useRead<{items:MarketingSummary[];has_more?:boolean;queue_counts?:Record<FilingQueue,number>}>(token,allowed&&!showFiles&&!selected?
+  const list=useRead<{items:MarketingSummary[];has_more?:boolean;queue_counts?:Record<FilingQueue,number>}>(token,allowed&&!showFiles?
     (searchBody?'proposals/search':'proposals?'+params):'',refresh,searchBody);
   const counts=list?.data?.queue_counts;
   const items=Array.isArray(list?.data?.items)?list.data.items:[];
@@ -95,7 +97,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   if(access&&!allowed&&!batchOwner)error=error||'Marketing access is unavailable';
   if(list&&!Array.isArray(list.data?.items))error=error||'Unexpected proposal list';
   if(!error)try{items.forEach(assertDraftOnly);}catch{error='Unexpected Marketing state';}
-  const loading=!error&&(!access||(allowed&&!selected&&!list));
+  const loading=!error&&(!access||(allowed&&!list));
   const choose=(id:string,rev=0)=>{setSelected(id);setRevision(rev);const url=new URL(window.location.href);if(id)url.searchParams.set('proposal',id);else url.searchParams.delete('proposal');if(rev)url.searchParams.set('revision',String(rev));else url.searchParams.delete('revision');url.hash='';window.history.replaceState(null,'',url);};
   useEffect(()=>{
     if(selected||!list?.data||!lastRow.current)return;
@@ -103,6 +105,32 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
     if(row){document.getElementById('marketing-queue')?.scrollTo(0,queueScroll.current);row.focus({preventScroll:true});}
     lastRow.current='';
   },[selected,list]);
+  // Bulk filing uses the same per-proposal queue call as the detail view, one record at a time,
+  // each bound to the state version shown in the list. Nothing is sent; internal drafts never go to Ready.
+  const pageIds=items.map(i=>i.proposal_id);
+  const allChecked=pageIds.length>0 && pageIds.every(id=>checked.has(id));
+  const toggle=(id:string)=>setChecked(prev=>{const next=new Set(prev);if(next.has(id))next.delete(id);else next.add(id);return next;});
+  const moveSelected=async(target:FilingQueue)=>{
+    const rows=items.filter(i=>checked.has(i.proposal_id) && i.queue_state!==target);
+    if(!rows.length||bulk)return;
+    if(target==='deleted' && !window.confirm(tr(`Move ${rows.length} proposals to Deleted items?`,`¿Mover ${rows.length} propuestas a la papelera?`)))return;
+    let ok=0,failed=0;setBulkMsg('');
+    for(const [index,row] of rows.entries()){
+      setBulk({current:index+1,total:rows.length});
+      try{
+        const saved=await marketingRequest<MarketingState>(token,`proposals/${row.proposal_id}/queue`,{signal:new AbortController().signal,
+          body:{expected_state_version:row.state_version,queue_state:target,campaign:row.campaign??''}});
+        assertDraftOnly(saved);
+        if(saved.proposal_id!==row.proposal_id || saved.queue_state!==target)throw Error('receipt');
+        ok++;
+      }catch{failed++;}
+    }
+    setBulk(null);setChecked(new Set());
+    if(selected && rows.some(r=>r.proposal_id===selected))choose('');
+    setBulkMsg(failed?tr(`${ok} moved. ${failed} could not be confirmed; refresh and check them.`,`${ok} movidas. ${failed} sin confirmar; actualiza y revísalas.`)
+      :tr(`${ok} moved to ${queueLabels[target][0]}.`,`${ok} movidas a ${queueLabels[target][1]}.`));
+    setRefresh(x=>x+1);
+  };
   const switchView=(files:boolean)=>{
     setPrivateView(files);setDraftLink('');setSelected('');setRevision(0);
     const url=new URL(window.location.href);for(const key of ['proposal','revision','ownerDraft'])url.searchParams.delete(key);window.history.replaceState(null,'',url);
@@ -115,9 +143,10 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
       <button className={tab(false)} onClick={()=>switchView(true)}>{tr('Private drafts','Borradores privados')}</button><span className={tab(true)} aria-current="page">{tr('Marketing proposals','Propuestas de marketing')}</span></nav>}
     {error&&<p role="alert" className={styles.notice}>{error}</p>}
     {batches}
-    {!selected&&allowed&&<><div className="flex flex-wrap items-center justify-between border-b border-[var(--gl-hairline)]">
+    <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(320px,2fr)_3fr] [&>*]:min-w-0">
+    {allowed&&<div className={selected?'hidden lg:block':''}><div className="space-y-3"><div className="flex flex-wrap items-center justify-between border-b border-[var(--gl-hairline)]">
       {filing?<nav aria-label="Marketing queues" className="flex flex-wrap">
-        {([...filingQueues,'all'] as const).map(q=><button key={q} type="button" className={tab(queue===q)} aria-pressed={queue===q} onClick={()=>{setOffset(0);setQueue(q);}}>
+        {([...filingQueues,'all'] as const).map(q=><button key={q} type="button" className={tab(queue===q)} aria-pressed={queue===q} onClick={()=>{setOffset(0);setQueue(q);setChecked(new Set());}}>
           {q==='all'?tr('All statuses','Todos los estados'):queueLabels[q][language==='es'?1:0]} {q!=='all' && counts?.[q]}
         </button>)}</nav>:<span className={tab(true)}>{tr('Drafted','Borradores')}</span>}
       <small className="text-[var(--gl-ink-muted)]">{tr('Preparation only · no send','Solo preparación · sin envío')}</small></div>
@@ -129,23 +158,37 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
         <select className={control} aria-label="Owner status" value={reviewFilter} onChange={e=>{setReviewFilter(e.target.value);setOffset(0);}}>
           <option value="">{tr('All owner states','Todos los estados de revisión')}</option>{['PENDING','CHANGES_REQUESTED','APPROVED_FOR_PREPARATION','REJECTED'].map(v=><option key={v} value={v}>{v.replaceAll('_',' ')}</option>)}</select>
         {filing&&<input className={control} type="search" aria-label="Filter by campaign" placeholder={tr('Filter by campaign','Filtrar por campaña')} maxLength={100} value={campaignInput} onChange={e=>{setCampaignInput(e.target.value);if(!e.target.value){setCampaign('');setOffset(0);}}}/>}</form>
+      {filing&&<div role="group" aria-label={tr('Bulk actions','Acciones en bloque')} className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-semibold">{bulk?tr(`Moving ${bulk.current} of ${bulk.total}…`,`Moviendo ${bulk.current} de ${bulk.total}…`):tr(`${checked.size} selected`,`${checked.size} seleccionadas`)}</span>
+        {([['disregarded',X,tr('Disregard','Descartar')],['saved_for_later',Clock,tr('Save for later','Guardar para después')],['drafted',FileText,tr('Back to drafts','Volver a borradores')],['deleted',Trash2,tr('Delete','Papelera')]] as const)
+          .filter(([q])=>queue!==q).map(([q,Icon,label])=><button key={q} type="button" disabled={!checked.size||!!bulk} onClick={()=>void moveSelected(q)}
+            className={'inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-sm font-semibold disabled:opacity-50 '+(q==='deleted'?'border-red-200 bg-red-50 text-red-700':q==='disregarded'?'border-[var(--gl-green)] bg-[var(--gl-green)] text-white':'border-[var(--gl-hairline)] bg-white text-[var(--gl-ink)]')}><Icon size={16} aria-hidden="true"/>{label}</button>)}
+        {checked.size>0&&!bulk&&<button type="button" className="inline-flex min-h-11 items-center gap-1 px-2 text-sm text-[var(--gl-ink-muted)]" onClick={()=>setChecked(new Set())}><Archive size={14} aria-hidden="true"/>{tr('Clear selection','Quitar selección')}</button>}
+      </div>}
+      {bulkMsg&&<p role="status" className="text-sm">{bulkMsg}</p>}
       <section className="overflow-hidden bg-[var(--gl-paper)]"><div className="flex items-center justify-between border-b border-[var(--gl-hairline)] p-4">
-        <h2 className="text-sm font-semibold">{tr('Proposals','Propuestas')} · {loading?'…':items.length} {tr('on this page','en esta página')}</h2>
+        {filing&&<label className="mr-3 flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4" checked={allChecked} disabled={!pageIds.length||!!bulk} onChange={()=>setChecked(allChecked?new Set():new Set(pageIds))} aria-label={tr('Select all on this page','Seleccionar todas en esta página')}/></label>}
+        <h2 className="mr-auto text-sm font-semibold">{tr('Proposals','Propuestas')} · {loading?'…':items.length} {tr('on this page','en esta página')}</h2>
         <div className="flex items-center gap-2 text-xs"><button className={iconButton} aria-label="Previous page" disabled={!offset||loading} onClick={()=>setOffset(offset-50)}><ChevronLeft size={16}/></button>{offset/50+1}
         <button className={iconButton} aria-label="Next page" disabled={loading||!(list?.data?.has_more??items.length===50)} onClick={()=>setOffset(offset+50)}><ChevronRight size={16}/></button></div></div>
       <div id="marketing-queue" role="region" aria-label="Marketing proposal queue" className="max-h-[65dvh] divide-y divide-[var(--gl-hairline)] overflow-y-auto">
         {loading?<p role="status" className="p-4">Loading proposals…</p>:!error&&!items.length&&<p className="p-4">No matching proposals.</p>}
-        {!error&&items.map(item=><button key={item.proposal_id} id={'marketing-row-'+item.proposal_id} className="block w-full px-3 py-3 text-left hover:bg-[var(--gl-card-cream)]" onClick={()=>{lastRow.current=item.proposal_id;setInternalSelection(item.internal_only===true?item.proposal_id:'');queueScroll.current=document.getElementById('marketing-queue')?.scrollTop||0;choose(item.proposal_id);window.scrollTo(0,0);}}>
+        {!error&&items.map(item=><div key={item.proposal_id} className={'flex items-start gap-1 '+(selected===item.proposal_id?'bg-[var(--gl-card-cream)]':'')}>
+          {filing&&<label className="flex min-h-11 min-w-11 items-center justify-center"><input type="checkbox" className="h-4 w-4" checked={checked.has(item.proposal_id)} disabled={!!bulk} onChange={()=>toggle(item.proposal_id)} aria-label={tr('Select ','Seleccionar ')+item.company.name}/></label>}
+          <button id={'marketing-row-'+item.proposal_id} aria-current={selected===item.proposal_id?'true':undefined} className="block min-w-0 flex-1 px-2 py-3 text-left hover:bg-[var(--gl-card-cream)]" onClick={()=>{lastRow.current=item.proposal_id;setInternalSelection(item.internal_only===true?item.proposal_id:'');queueScroll.current=document.getElementById('marketing-queue')?.scrollTop||0;choose(item.proposal_id);if(window.innerWidth<1024)window.scrollTo(0,0);}}>
           <span className="flex items-start justify-between gap-2"><strong className="min-w-0 break-words text-sm">{item.company.name}</strong><span className={badge}>{item.owner_review_status.replaceAll('_',' ')}</span></span>
           {item.email_subject&&<span className="mt-1 block line-clamp-2 text-sm">{item.email_subject}</span>}
           <span className="mt-1 block break-words text-xs text-[var(--gl-ink-muted)]">{item.internal_only===true?<strong>{tr('Internal only · Not eligible for approval or sending','Solo uso interno · No apto para aprobación ni envío')}</strong>:item.recipient?.display_name&&item.recipient.verified_at?
             [item.recipient.display_name,item.recipient.decision_role,tr('Verification recorded','Verificación registrada')].filter(Boolean).join(' · '):tr('Recipient verification unavailable','Verificación del destinatario no disponible')}</span>
           <span className="mt-2 block text-xs">{[item.sector,item.campaign,item.queue_state&&queueLabels[item.queue_state]?.[language==='es'?1:0],item.proposal_type,'R'+item.revision,item.updated_at?.slice(0,10)||item.created_at?.slice(0,10),item.synthetic_fixture?'SYNTHETIC FIXTURE':''].filter(Boolean).join(' · ')}</span>
-        </button>)}</div></section></>}
-    {selected&&allowed&&caps&&<><button className="inline-flex min-h-11 items-center gap-2 text-sm font-medium" onClick={()=>choose('')}><ArrowLeft size={16}/>{tr('Back to proposals','Volver a propuestas')}</button>
+        </button></div>)}</div></section></div></div>}
+    {allowed&&caps&&<div className={selected?'':'hidden lg:block'}>
+      {selected?<><button className="inline-flex min-h-11 items-center gap-2 text-sm font-medium lg:hidden" onClick={()=>choose('')}><ArrowLeft size={16}/>{tr('Back to proposals','Volver a propuestas')}</button>
       <article className={styles.root+' '+styles.detail} aria-label="Persistent proposal details">
         <ProposalDetail key={selected+':'+refresh} token={token} id={selected} internalRow={selected===internalSelection} revision={revision} caps={caps} choose={r=>choose(selected,r)} refresh={()=>setRefresh(x=>x+1)}/>
-      </article></>}
+      </article></>:<p className="p-6 text-sm text-[var(--gl-ink-muted)]">{tr('Select a proposal to view its email and PDF.','Selecciona una propuesta para ver su email y su PDF.')}</p>}
+    </div>}
+    </div>
     {caps&&<small className="text-[var(--gl-ink-muted)]">Marketing role: {caps.role}</small>}
   </div>;
 }
@@ -184,7 +227,7 @@ function ProposalDetail({token,id,revision,caps,choose,refresh,internalRow}:{tok
     <span className={styles.badge}>{current.content.synthetic_fixture?(es?'DATOS SINTÉTICOS · ':'SYNTHETIC FIXTURE · '):''}{current.content.proposal_type} · {es?'borrador':'drafted'}</span><h2>{current.content.company.name}</h2>
     {internalOnly&&<p className={styles.notice}><strong>{es?'Solo uso interno':'Internal only'}</strong> · {es?'No apto para aprobación ni envío.':'Not eligible for approval or sending.'}</p>}
     <label>{es?'Revisión inmutable':'Immutable revision'}<select value={current.revision} onChange={e=>choose(Number(e.target.value))}>{numbers.map(n=><option key={n} value={n}>{es?'Revisión':'Revision'} {n}{n===detail.revision?(es?' · actual':' · current'):''}</option>)}</select></label>
-    <p>{current.created_at} · {es?'Tarea':'Task'} {current.task_id??(es?'no disponible':'unavailable')}</p><code>{current.content_sha256}</code>
+    <details><summary className="cursor-pointer text-xs text-[var(--gl-ink-muted)]">{es?'Detalles técnicos':'Technical details'}</summary><p>{current.created_at} · {es?'Tarea':'Task'} {current.task_id??(es?'no disponible':'unavailable')}</p><code>{current.content_sha256}</code></details>
     <p>{es?'Estado de revisión actual:':'Current owner state:'} <strong>{detail.owner_review_status}</strong></p>
     {!historical&&caps.capabilities.includes('marketing.owner.queue')&&<MarketingFiling key={detail.state_version} record={detail} internalOnly={internalOnly} token={token} es={es} refresh={refresh}/>}
     {historical&&<div className={styles.notice}>Historical immutable content. Current review states above refer to revision {detail.revision}; events below show their exact revision bindings.</div>}
@@ -192,7 +235,7 @@ function ProposalDetail({token,id,revision,caps,choose,refresh,internalRow}:{tok
       {[['marketing-email',es?'Correo y PDF':'Email & PDF'],['marketing-recipient',es?'Verificación':'Verification'],['marketing-owner-review',es?'Revisión del responsable':'Owner review'],['marketing-history',es?'Historial':'History']].map(([key,label])=><a className="inline-flex min-h-11 items-center px-3 text-sm" href={'#'+key} key={key}>{label}</a>)}</nav>
     <MarketingRevisionContent content={current.content} es={es} emailOnly/>
     {caps.capabilities.includes('marketing.contact.read')&&<div key={current.revision}>
-      <MarketingStoredPdf token={token} proposalId={id} revision={current.revision} sha256={current.content.pdf.sha256} size={current.content.pdf.size_bytes} es={es}/>
+      <MarketingStoredPdf autoLoad token={token} proposalId={id} revision={current.revision} sha256={current.content.pdf.sha256} size={current.content.pdf.size_bytes} es={es}/>
     </div>}
     <div id="marketing-recipient"><MarketingRevisionContent content={current.content} internalOnly={internalOnly} es={es} privateContact={!internalOnly && caps.capabilities.includes('marketing.contact.read')}/>
       {caps.capabilities.includes('marketing.contact.read')&&contact?.email_sha256&&<PrivateContact key={current.revision} token={token} proposalId={id} revision={current.revision} expectedHash={contact.email_sha256}/>}</div>

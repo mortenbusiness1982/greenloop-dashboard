@@ -105,7 +105,7 @@ async function run(){
     await hold('/owner-reviews');
     await page.getByLabel('Owner comments').fill('Synthetic change request');
     await button('Review decision').click();await button('Confirm owner decision').click();await pending();
-    await button('Back to proposals').click();await button(/Company B/).click();await page.getByRole('heading',{name:'Company B',exact:true}).waitFor();
+    await button(/Company B/).click();await page.getByRole('heading',{name:'Company B',exact:true}).waitFor();
     const headCount=calls.filter(c=>c.path==='proposals/'+A).length;
     await release();
     assert.equal(calls.filter(c=>c.path==='proposals/'+A).length,headCount);

@@ -4,12 +4,15 @@ import { marketingPdf } from '@/lib/marketingApi';
 import { verifyLocalMarketingPdf } from '@/lib/marketingPdf';
 import OwnerDraftPdf from './OwnerDraftPdf';
 const previewOnly=()=>{};
-export default function MarketingStoredPdf({token,proposalId,revision,sha256,size,es}:{token:string;proposalId:string;revision:number;sha256:string;size:number;es:boolean}) {
+export default function MarketingStoredPdf({token,proposalId,revision,sha256,size,es,autoLoad=false}:{token:string;proposalId:string;revision:number;sha256:string;size:number;es:boolean;autoLoad?:boolean}) {
   const [data,setData]=useState<ArrayBuffer|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
   const controller=useRef<AbortController|null>(null);
   useEffect(()=>()=>controller.current?.abort(),[]);
+  // With autoLoad the PDF opens with the proposal, through the same verified load as the button.
+  const button=useRef<HTMLButtonElement|null>(null);
+  useEffect(()=>{if(autoLoad)button.current?.click();},[autoLoad]);
   return <section><h3>{es?'PDF guardado de la propuesta':'Stored proposal PDF'}</h3><p>{es?'Revisión':'Revision'} {revision} · {size.toLocaleString()} bytes</p><code>{sha256}</code>
-    <p><button disabled={busy} onClick={async()=>{
+    <p><button ref={autoLoad?button:undefined} disabled={busy} onClick={async()=>{
       controller.current?.abort();const next=new AbortController();controller.current=next;setBusy(true);setMessage('');
       setData(null);
       try {
