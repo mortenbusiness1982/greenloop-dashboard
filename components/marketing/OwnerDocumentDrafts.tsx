@@ -7,6 +7,7 @@ import {primary,iconButton,badge,control,tab,draftMessage} from './draftPresenta
 import {marketingPdf,marketingRequest} from '@/lib/marketingApi';
 import {draftId,MAX_PACKET,receiptValid,rowValid,verifyEmail,verifyPacket,verifyPdf,type DocumentDraft,type DraftRow,type Packet,type Receipt} from '@/lib/marketingOwnerDraft';
 import OwnerDraftPdf from './OwnerDraftPdf';
+import EmailText from './EmailText';
 
 type Preview={doc:Pick<Packet,'draft_id'|'title'|'company'|'email_text'|'email_sha256'|'pdf_sha256'>;bytes:ArrayBuffer;packet?:Packet};
 async function read(token:string,id:string,signal:AbortSignal,expected?:Packet):Promise<Preview> {
@@ -124,7 +125,7 @@ export default function OwnerDocumentDrafts({token,attempted,initialId='',onProp
       {uncertain&&<button className={primary} onClick={()=>void select(uncertain.draft_id,uncertain)}>{tr('Check stored draft','Comprobar borrador guardado')}</button>}
       {preview&&<><div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between"><div className="min-w-0 break-words"><h2 className="text-xl font-bold text-[var(--gl-ink)]" ref={heading} tabIndex={-1}>{preview.doc.company}</h2><h3 className="mt-1 text-sm font-semibold">{preview.doc.title}</h3></div><span className={badge}>{tr('Private draft · no send','Borrador privado · sin envío')}</span></div>
         {!preview.packet&&<div className="sticky top-16 z-10 flex border-b border-[var(--gl-hairline)] bg-[var(--gl-bg-cream)]">{(['preview','details'] as const).map(p=><button key={p} type="button" aria-pressed={pane===p} className={tab(pane===p)} onClick={()=>setPane(p)}>{p==='preview'?tr('Preview','Vista previa'):tr('File details','Detalles del archivo')}</button>)}</div>}
-        <div hidden={pane!=='preview'} className="space-y-4"><section><h3 className="mb-2 text-sm font-semibold">{tr('Plain email','Texto del correo')}</h3><pre className="whitespace-pre-wrap break-words border border-[var(--gl-hairline)] bg-white px-4 py-3 font-sans text-sm leading-6">{preview.doc.email_text}</pre></section>
+        <div hidden={pane!=='preview'} className="space-y-4"><section><h3 className="mb-2 text-sm font-semibold">{tr('Plain email','Texto del correo')}</h3><pre className="whitespace-pre-wrap break-words border border-[var(--gl-hairline)] bg-white px-4 py-3 font-sans text-sm leading-6"><EmailText text={preview.doc.email_text}/></pre></section>
         <OwnerDraftPdf key={preview.doc.draft_id+':'+(preview.packet?'local':'stored')} bytes={preview.bytes} onReady={setReady} disabled={busy}/>
         </div>
         {(preview.packet||pane==='details')&&<dl className="space-y-2 break-all bg-[var(--gl-paper)] p-4 text-sm"><dt>{tr('Email SHA-256','SHA-256 del correo')}</dt><dd><code>{preview.doc.email_sha256}</code></dd><dt>PDF SHA-256</dt><dd><code>{preview.doc.pdf_sha256}</code></dd></dl>}
