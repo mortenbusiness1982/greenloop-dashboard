@@ -22,8 +22,19 @@ test('invalid pagination, extra queries and write routes do not forward',async()
   for(const query of ['?limit=21','?limit=0','?limit=1&limit=2','?offset=-1','?offset=01','?offset=2147483648','?extra=1'])
     assert.equal((await request(base+'/history',query)).status,400);
   assert.equal((await request(base+'/revisions/3','?offset=1')).status,400);
-  for(const suffix of ['/history','/revisions/3','/send','/reviews'])
+  for(const suffix of ['/history','/revisions/3','/sending','/reviews'])
     assert.equal((await request(base+suffix,'','POST')).status,404);
+});
+test('send routes: same-origin only, exact bodies, forwarded unchanged',async()=>{
+  const post=(path,body,fetcher=()=>assert.fail('unexpected upstream call'),o=origin)=>proxyMarketing(new Request(origin+'/'+path,{method:'POST',
+    headers:{authorization:'Bearer fixture','content-type':'application/json',origin:o},body:JSON.stringify(body)}),path.split('/'),{origin,enabled:true,fetcher});
+  assert.equal((await post(base+'/send',{revision:1,confirm_email:'a@b.es'},undefined,'https://evil.example')).status,403);
+  assert.equal((await post(base+'/send',{revision:1,confirm_email:'a@b.es',to:'x@y.z'})).status,400);
+  assert.equal((await post(base+'/approve-send',{revision:0})).status,400);
+  assert.equal((await post('opt-outs',{value:'b.es'})).status,400);
+  let sent;
+  assert.equal((await post(base+'/send',{revision:2,confirm_email:'a@b.es'},(url,init)=>{sent=[url.href,init.body];return Response.json({send:{status:'sent'}});})).status,200);
+  assert.deepEqual(sent,[origin+'/marketing/v1/'+base+'/send',JSON.stringify({revision:2,confirm_email:'a@b.es'})]);
 });
 test('only proposal list accepts bounded, single-value Marketing filters',async()=>{
   const query='?sector=education&owner_review_status=CHANGES_REQUESTED&offset=0&limit=50';

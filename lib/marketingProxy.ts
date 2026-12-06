@@ -4,10 +4,11 @@ import {draftId, exactKeys, MAX_PACKET, receiptValid,rowValid,verifyEmail,verify
 import {isFilingQueue,validCampaign} from './marketingQueue.ts';
 import {batchHash,batchList,batchRow,batchTurn} from './marketingBatch.ts';
 const uuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
-const readRoute = new RegExp(`^(capabilities|progress|proposals|proposals/${uuid}(?:/history|/revisions/[1-9][0-9]*(?:/(?:pdf|contact|email-preview))?)?)$`);
+const readRoute = new RegExp(`^(capabilities|progress|sends|proposals|proposals/${uuid}(?:/history|/send|/revisions/[1-9][0-9]*(?:/(?:pdf|contact|email-preview))?)?)$`);
 const ownerRoute = new RegExp(`^proposals/${uuid}/owner-reviews$`);
 const filingRoute = new RegExp(`^proposals/${uuid}/queue$`);
 const testSendRoute = new RegExp(`^proposals/${uuid}/test-send$`);
+const sendRoute = new RegExp(`^(proposals/${uuid}/(approve-send|cancel-send|send)|opt-outs)$`);
 const privateHeaders = { 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer' };
 function error(status:number, message:string) { return Response.json({error:message},{status,headers:privateHeaders}); }
 export async function proxyMarketing(request:Request, path:string[], options:{enabled:boolean;ownerFiles?:boolean;agentDraftRead?:boolean;batchStaging?:boolean;origin?:string;fetcher?:typeof fetch}) {
@@ -24,7 +25,7 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
     const collection=path.length===1;
     const record=(path.length===2 || (path.length===3 && path[2]==='pdf')) && draftId.test(path[1]);
     if(!(method==='GET' && (options.agentDraftRead || options.ownerFiles) && (collection || record) || method==='POST' && options.ownerFiles && collection))return error(404,'Not found');
-  } else if (method === 'GET' ? !readRoute.test(route) : method === 'POST' ? !search && !ownerRoute.test(route) && !filingRoute.test(route) && !testSendRoute.test(route) : true) return error(404,'Not found');
+  } else if (method === 'GET' ? !readRoute.test(route) : method === 'POST' ? !search && !ownerRoute.test(route) && !filingRoute.test(route) && !testSendRoute.test(route) && !sendRoute.test(route) : true) return error(404,'Not found');
   const authorization = request.headers.get('authorization');
   if (!authorization || !/^Bearer [A-Za-z0-9._~-]+$/.test(authorization)) return error(401,'Bearer authentication required');
   let origin:URL;
@@ -75,6 +76,15 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
       else if(testSendRoute.test(route)){
         if(!value || !exactKeys(value,['revision']) || !Number.isSafeInteger(value.revision) || value.revision<1 || value.revision>1000) return error(400,'Invalid test send');
         body=JSON.stringify({revision:value.revision});
+      }
+      else if(sendRoute.test(route)){
+        const rev=(v:unknown)=>Number.isSafeInteger(v) && (v as number)>=1 && (v as number)<=1000;
+        const kind=route.endsWith('/approve-send')?'approve':route.endsWith('/cancel-send')?'cancel':route==='opt-outs'?'optout':'send';
+        const ok=kind==='approve'?exactKeys(value,['revision'])&&rev(value.revision):kind==='cancel'?exactKeys(value,[]):
+          kind==='send'?exactKeys(value,['revision','confirm_email'])&&rev(value.revision)&&typeof value.confirm_email==='string'&&value.confirm_email.length<=254:
+          exactKeys(value,['value','reason'])&&typeof value.value==='string'&&value.value.length<=254&&typeof value.reason==='string'&&value.reason.length<=200;
+        if(!value||!ok)return error(400,'Invalid send request');
+        body=JSON.stringify(value);
       }
       else if(filingRoute.test(route)){
         if(!value || !exactKeys(value,['expected_state_version','queue_state','campaign']) || !Number.isSafeInteger(value.expected_state_version) || value.expected_state_version<1 ||

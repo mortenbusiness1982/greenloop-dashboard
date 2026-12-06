@@ -3,7 +3,7 @@ import {useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {getToken} from '@/lib/auth';
 import {WorkspaceHeader} from '@/components/crm/WorkspaceHeader';
 import {useDashboardLanguage} from '@/components/crm/DashboardLanguage';
-import {ArrowLeft,Archive,ChevronLeft,ChevronRight,Clock,FileText,RefreshCw,Search,Send,Trash2,X} from 'lucide-react';
+import {ArrowLeft,Archive,ChevronLeft,ChevronRight,Clock,FileText,RefreshCw,Search,Trash2,X} from 'lucide-react';
 import {badge,control,iconButton,tab} from './draftPresentation';
 import {marketingRequest,assertDraftOnly,type MarketingState,type MarketingSummary,type MarketingDetail,type MarketingCapabilities,type MarketingEvent,type MarketingRevision,type MarketingHistory} from '@/lib/marketingApi';
 import MarketingRevisionContent from './MarketingRevisionContent';
@@ -14,6 +14,7 @@ import MarketingFiling from './MarketingFiling';
 import MarketingBatchRequests from './MarketingBatchRequests';
 import MarketingProgress from './MarketingProgress';
 import MarketingEmailPreview,{TestSendButton} from './MarketingEmailPreview';
+import SendControl from './MarketingSend';
 import {filingQueues,queueLabels,type FilingQueue} from '@/lib/marketingQueue';
 import styles from './MarketingWorkspace.module.css';
 
@@ -196,7 +197,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   </div>;
 }
 
-// Outreach-style actions for one proposal. "Enviar" stays off until sending to prospects is built and approved.
+// Outreach-style actions for one proposal. Sending: approve, verified email attached by the Mac, confirm and send.
 function ProposalActions({token,record,revision,es,owner,refresh}:{token:string;record:MarketingState;revision:number;es:boolean;owner:boolean;refresh:()=>void}){
   const [busy,setBusy]=useState(''),[msg,setMsg]=useState('');
   const move=async(queue:FilingQueue)=>{
@@ -210,8 +211,7 @@ function ProposalActions({token,record,revision,es,owner,refresh}:{token:string;
   };
   const btn='inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-bold disabled:opacity-50';
   return <div className="flex flex-wrap items-start gap-2" role="group" aria-label={es?'Acciones':'Actions'}>
-    <button type="button" disabled title={es?'El envío a clientes se activará cuando esté construido y aprobado':'Sending to prospects is switched on once built and approved'}
-      className={btn+' bg-[var(--gl-green)] text-white'}><Send size={16} aria-hidden="true"/>{es?'Enviar':'Send'}</button>
+    {owner&&<SendControl token={token} proposalId={record.proposal_id} revision={revision} company={(record as Partial<MarketingSummary>).company?.name??''} es={es}/>}
     {owner&&<TestSendButton token={token} proposalId={record.proposal_id} revision={revision} es={es}/>}
     {record.queue_state!=='saved_for_later'&&<button type="button" disabled={!!busy} onClick={()=>void move('saved_for_later')} className={btn+' border border-[var(--gl-hairline)] bg-white text-[var(--gl-ink)]'}><Clock size={16} aria-hidden="true"/>{es?'Guardar para después':'Save for later'}</button>}
     {record.queue_state!=='drafted'&&<button type="button" disabled={!!busy} onClick={()=>void move('drafted')} className={btn+' border border-[var(--gl-hairline)] bg-white text-[var(--gl-ink)]'}><FileText size={16} aria-hidden="true"/>{es?'Volver a borradores':'Back to drafts'}</button>}
