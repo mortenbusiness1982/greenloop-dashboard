@@ -5,7 +5,7 @@ import EmailText from './EmailText';
 export default function MarketingRevisionContent({content,emailOnly=false,privateContact=false,internalOnly=false,es=false}:{content:MarketingContent;emailOnly?:boolean;privateContact?:boolean;internalOnly?:boolean;es?:boolean}) {
   const email=content.email;
   if(emailOnly)return <section id="marketing-email"><h3>{es?'Correo · borrador':'Email · draft'}</h3>{email?.subject&&<strong>{email.subject}</strong>}
-    {email?.body&&<p className={styles.email} data-marketing-email><EmailText text={email.body}/></p>}
+    {email?.body&&<div className={styles.email} data-marketing-email><EmailText text={email.body}/></div>}
     {email?.html&&<details><summary>{es?'Código HTML':'HTML source'}</summary><pre className={styles.email}>{email.html}</pre></details>}
     {content.internal_only&&content.email_text&&<details><summary>{es?'Correo original':'Original email text'}</summary><pre className={styles.email}><EmailText text={content.email_text}/></pre></details>}
     {!email?.body&&!email?.html&&<p>{es?'No consta el contenido del correo en esta revisión.':'No email content recorded on this revision.'}</p>}</section>;
