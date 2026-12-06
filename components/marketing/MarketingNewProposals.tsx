@@ -7,9 +7,10 @@ import {Loader2,CheckCircle2,XCircle,Clock} from 'lucide-react';
 import {marketingRequest} from '@/lib/marketingApi';
 import MarketingNewRequest from './MarketingNewRequest';
 import {sendError} from './MarketingSend';
+import WhenChip from './WhenChip';
 
 type Prop={proposal_id:string;revision:number;state_version:number;queue_state:string;campaign:string|null;company:string|null;domain:string|null;email_subject:string|null;
-  contact_name:string|null;contact_role:string|null;send_status:string|null;send_email:string|null;sent_at:string|null;send_revision:number|null};
+  contact_name:string|null;contact_role:string|null;created_at:string;send_status:string|null;send_email:string|null;sent_at:string|null;send_revision:number|null};
 type Req={request_id:string;sector:string;drafts:number;companies:string[];note:string|null;status:'queued'|'running'|'done'|'failed';code:string|null;created_at:string;finished_at:string|null;
   progress:{status:string;summary:string;items:{company:string;domain:string;step:string;note:string|null}[]}|null;proposals:Prop[]};
 const NAMES:Record<string,string>={'travel-agencies':'Agencias de viajes','ecommerce':'E-commerce','private-education':'Educación privada','furniture-home':'Muebles y hogar'};
@@ -125,7 +126,7 @@ export default function MarketingNewProposals({token,es,selected,onOpen,refreshK
             <button type="button" onClick={()=>onOpen(p.proposal_id)} style={{border:0,borderRadius:0,background:'transparent'}} className="block min-w-0 flex-1 px-2 py-3 text-left hover:bg-[var(--gl-card-cream)]">
               <span className="flex items-start justify-between gap-2"><strong className="text-sm">{p.company}</strong><span className={'rounded-full px-2 py-0.5 text-[11px] font-bold '+tone}>{label}</span></span>
               {p.email_subject&&<span className="mt-1 block line-clamp-2 text-sm">{p.email_subject}</span>}
-              <span className="mt-1 block break-all text-xs text-[var(--gl-ink-muted)]">{[p.contact_name,p.contact_role,p.send_email].filter(Boolean).join(' · ')}</span>
+              <span className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--gl-ink-muted)]"><WhenChip iso={p.created_at} es={es}/><span className="min-w-0 break-all">{[p.contact_name,p.contact_role,p.send_email].filter(Boolean).join(' · ')}</span></span>
             </button></li>;})}</ul>
         :r.status==='running'||r.status==='queued'?<p className="flex items-center gap-2 px-4 py-3 text-sm text-[var(--gl-ink-muted)]"><Loader2 size={14} className="animate-spin" aria-hidden="true"/>{es?'Las propuestas aparecerán aquí según estén listas.':'Proposals appear here as they are ready.'}</p>
         :<p className="px-4 py-3 text-sm text-[var(--gl-ink-muted)]">{es?'Sin propuestas.':'No proposals.'}</p>}

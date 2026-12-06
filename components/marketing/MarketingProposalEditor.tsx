@@ -8,6 +8,7 @@ import type {FilingQueue} from '@/lib/marketingQueue';
 import MarketingEmailPreview from './MarketingEmailPreview';
 import EmailText from './EmailText';
 import {useSend} from './MarketingSend';
+import WhenChip from './WhenChip';
 
 type Pane='preview'|'contact'|'message'|'research';
 const L=(es:boolean,a:string,b:string)=>es?b:a;
@@ -63,7 +64,7 @@ export default function MarketingProposalEditor({token,detail,current,numbers,ch
   const anyBusy=!!busy||!!send.busy;
   return <div className="min-w-0">
     <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-      <div><h2 className="text-xl font-bold text-[var(--gl-ink)]">{company}</h2>
+      <div><div className="flex flex-wrap items-center gap-2"><h2 className="text-xl font-bold text-[var(--gl-ink)]">{company}</h2><WhenChip iso={current.created_at} es={es}/><span className="text-xs text-[var(--gl-ink-muted)]">v{current.revision}</span></div>
         <p className="mt-1 break-all text-sm text-[var(--gl-ink-muted)]">{L(es,'Recipient','Destinatario')}: <span className="font-semibold text-[var(--gl-ink)]">{recipientLine}</span></p></div>
       <span className={`w-fit rounded-full border px-3 py-1 text-xs font-semibold ${status[1]}`}>{status[0]}</span>
     </div>

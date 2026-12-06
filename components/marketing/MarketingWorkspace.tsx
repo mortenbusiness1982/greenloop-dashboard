@@ -16,6 +16,7 @@ import MarketingProgress from './MarketingProgress';
 import MarketingEmailPreview,{TestSendButton} from './MarketingEmailPreview';
 import MarketingProposalEditor from './MarketingProposalEditor';
 import MarketingNewProposals from './MarketingNewProposals';
+import WhenChip from './WhenChip';
 import MarketingSendsList,{useSends,isReady,isSent} from './MarketingSendsList';
 import {filingQueues,queueLabels,type FilingQueue} from '@/lib/marketingQueue';
 import styles from './MarketingWorkspace.module.css';
@@ -198,7 +199,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
           {item.email_subject&&<span className="mt-1 block line-clamp-2 text-sm">{item.email_subject}</span>}
           <span className="mt-1 block break-words text-xs text-[var(--gl-ink-muted)]">{item.internal_only===true?[item.recipient?.display_name,item.recipient?.decision_role].filter(Boolean).join(' · '):item.recipient?.display_name&&item.recipient.verified_at?
             [item.recipient.display_name,item.recipient.decision_role,tr('Verification recorded','Verificación registrada')].filter(Boolean).join(' · '):tr('Recipient verification unavailable','Verificación del destinatario no disponible')}</span>
-          <span className="mt-2 block text-xs">{[item.campaign||item.sector,'v'+item.revision,item.updated_at?.slice(0,10)||item.created_at?.slice(0,10),item.synthetic_fixture?'SYNTHETIC FIXTURE':''].filter(Boolean).join(' · ')}</span>
+          <span className="mt-2 flex flex-wrap items-center gap-2 text-xs"><WhenChip iso={item.updated_at||item.created_at} es={language==='es'}/><span>{[item.campaign||item.sector,'v'+item.revision,item.synthetic_fixture?'SYNTHETIC FIXTURE':''].filter(Boolean).join(' · ')}</span></span>
         </button></div>)}</div></section></>}</div></div>}
     {allowed&&caps&&<div className={selected?'':'hidden lg:block'}>
       {selected?<><button className="inline-flex min-h-11 items-center gap-2 text-sm font-medium lg:hidden" onClick={()=>choose('')}><ArrowLeft size={16}/>{tr('Back to proposals','Volver a propuestas')}</button>
