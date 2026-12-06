@@ -15,7 +15,7 @@ import MarketingBatchRequests from './MarketingBatchRequests';
 import MarketingProgress from './MarketingProgress';
 import MarketingEmailPreview,{TestSendButton} from './MarketingEmailPreview';
 import MarketingProposalEditor from './MarketingProposalEditor';
-import MarketingNewRequest from './MarketingNewRequest';
+import MarketingNewProposals from './MarketingNewProposals';
 import MarketingSendsList,{useSends,isReady,isSent} from './MarketingSendsList';
 import {filingQueues,queueLabels,type FilingQueue} from '@/lib/marketingQueue';
 import styles from './MarketingWorkspace.module.css';
@@ -77,6 +77,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   const [offset,setOffset]=useState(0),[sector,setSector]=useState(''),[reviewFilter,setReviewFilter]=useState('');
   const [query,setQuery]=useState(''),[search,setSearch]=useState('');
   const [queue,setQueue]=useState<FilingQueue|'all'|'sent'>('drafted');
+  const [view,setView]=useState<'proposals'|'new'>('proposals');
   const [campaignInput,setCampaignInput]=useState(''),[campaign,setCampaign]=useState('');
   const lastRow=useRef(''),queueScroll=useRef(0);
   const [refresh,setRefresh]=useState(0);
@@ -94,6 +95,8 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   const owner=caps?.role==='OWNER';
   const sendView=owner&&(queue==='ready_to_send'||queue==='sent')?(queue==='sent'?'sent':'ready'):null;
   const sends=useSends(token,refresh);
+  const ownerReqs=useRead<{requests:{request_id:string}[]}>(token,owner?'requests':'',refresh);
+  const dashboardIds=(ownerReqs?.data?.requests||[]).map(r=>r.request_id);
   const filters={...(sector?{sector}:{}),...(reviewFilter?{owner_review_status:reviewFilter}:{}),...(filing&&queue!=='all'&&queue!=='sent'?{queue_state:queue}:{})};
   const searchBody=search || filing&&campaign ? JSON.stringify({...(search?{q:search}:{}),...(filing&&campaign?{campaign}:{}),limit:50,offset,...filters}) : '';
   const params=new URLSearchParams({limit:'50',offset:String(offset),...filters});
@@ -151,10 +154,14 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
       <button className={tab(false)} onClick={()=>switchView(true)}>{tr('Private drafts','Borradores privados')}</button><span className={tab(true)} aria-current="page">{tr('Marketing proposals','Propuestas de marketing')}</span></nav>}
     {error&&<p role="alert" className={styles.notice}>{error}</p>}
     {batches}
-    {allowed&&caps?.role==='OWNER'&&<MarketingNewRequest token={token} es={language==='es'} onSent={()=>setRefresh(x=>x+1)}/>}
-    {allowed&&caps?.role==='OWNER'&&<MarketingProgress key={'pg'+refresh} token={token} es={language==='es'} onOpen={id=>{setInternalSelection(id);choose(id);}}/>}
+    {allowed&&owner&&<nav aria-label={tr('Marketing sections','Secciones de marketing')} className="flex border-b border-[var(--gl-hairline)]">
+      {([['proposals',tr('Marketing proposals','Propuestas de marketing')],['new',tr('New proposals','Nuevas propuestas')]] as const).map(([v,label])=>
+        <button key={v} type="button" className={tab(view===v)} aria-pressed={view===v} onClick={()=>{setView(v);choose('');}}>{label}</button>)}</nav>}
+    {allowed&&owner&&view==='proposals'&&<MarketingProgress key={'pg'+refresh} token={token} es={language==='es'} hideIds={dashboardIds} onOpen={id=>{setInternalSelection(id);choose(id);}}/>}
     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(320px,2fr)_3fr] [&>*]:min-w-0">
-    {allowed&&<div className={selected?'hidden lg:block':''}><div className="space-y-3"><div className="flex flex-wrap items-center justify-between border-b border-[var(--gl-hairline)]">
+    {allowed&&owner&&view==='new'&&<div className={selected?'hidden lg:block':''}><MarketingNewProposals token={token} es={language==='es'} selected={selected} refreshKey={refresh}
+      onChanged={()=>setRefresh(x=>x+1)} onOpen={id=>{setInternalSelection(id);choose(id);if(window.innerWidth<1024)window.scrollTo(0,0);}}/></div>}
+    {allowed&&!(owner&&view==='new')&&<div className={selected?'hidden lg:block':''}><div className="space-y-3"><div className="flex flex-wrap items-center justify-between border-b border-[var(--gl-hairline)]">
       {filing?<nav aria-label="Marketing queues" className="flex flex-wrap">
         {([...filingQueues,...(owner?['sent'] as const:[]),'all'] as const).map(q=><button key={q} type="button" className={tab(queue===q)} aria-pressed={queue===q} onClick={()=>{setOffset(0);setQueue(q);setChecked(new Set());}}>
           {q==='all'?tr('All statuses','Todos los estados'):q==='sent'?tr('Sent','Enviadas'):queueLabels[q][language==='es'?1:0]} {q==='sent'?sends?.filter(isSent).length:q==='ready_to_send'&&owner?sends?.filter(isReady).length:q!=='all' && counts?.[q]}

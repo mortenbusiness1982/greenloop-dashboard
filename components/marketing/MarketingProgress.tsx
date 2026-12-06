@@ -12,7 +12,7 @@ const STEP:Record<string,[string,string]>={queued:['Queued','En cola'],contact:[
 const STATUS:Record<string,[string,string]>={running:['In progress','En curso'],complete:['Finished','Terminada'],partial:['Finished with skips','Terminada con saltos'],blocked:['Stopped','Detenida']};
 const time=(s:string)=>{try{return new Date(s).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});}catch{return '';}};
 
-export default function MarketingProgress({token,es,onOpen}:{token:string;es:boolean;onOpen:(id:string)=>void}){
+export default function MarketingProgress({token,es,onOpen,hideIds=[]}:{token:string;es:boolean;onOpen:(id:string)=>void;hideIds?:string[]}){
   const [requests,setRequests]=useState<ProgressRequest[]|null>(null);
   const running=!!requests?.some(r=>r.status==='running');
   useEffect(()=>{
@@ -25,11 +25,13 @@ export default function MarketingProgress({token,es,onOpen}:{token:string;es:boo
     load();
     return ()=>{stop=true;controller.abort();if(timer)clearTimeout(timer);};
   },[token,running]);
-  if(!requests?.length)return null;
+  // Dashboard requests are followed in «Nuevas propuestas».
+  const shown=requests?.filter(r=>!hideIds.includes(r.request_id));
+  if(!shown?.length)return null;
   const tr=(p:[string,string])=>p[es?1:0];
   // Newest first: running runs and the latest one stay open; older runs fold away. A failure for a company that a
   // later run finished is shown as replaced, not as an open problem.
-  const sorted=[...requests].sort((a,b)=>b.started_at.localeCompare(a.started_at));
+  const sorted=[...shown].sort((a,b)=>b.started_at.localeCompare(a.started_at));
   const doneAfter=(r:ProgressRequest,domain:string)=>sorted.some(o=>o.started_at>r.started_at&&o.items.some(i=>i.domain===domain&&i.step==='done'));
   const open=(r:ProgressRequest)=>r.status==='running';
   const latest=sorted.find(r=>r.status!=='running');
