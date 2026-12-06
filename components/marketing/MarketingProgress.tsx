@@ -31,10 +31,11 @@ export default function MarketingProgress({token,es,onOpen}:{token:string;es:boo
   // later run finished is shown as replaced, not as an open problem.
   const sorted=[...requests].sort((a,b)=>b.started_at.localeCompare(a.started_at));
   const doneAfter=(r:ProgressRequest,domain:string)=>sorted.some(o=>o.started_at>r.started_at&&o.items.some(i=>i.domain===domain&&i.step==='done'));
-  const open=(r:ProgressRequest,i:number)=>r.status==='running'||i===0;
-  const card=(r:ProgressRequest,i:number)=><details key={r.request_id} open={open(r,i)} className="group rounded-lg border border-[var(--gl-hairline)] bg-[var(--gl-paper)]">
+  const open=(r:ProgressRequest)=>r.status==='running';
+  const latest=sorted.find(r=>r.status!=='running');
+  const card=(r:ProgressRequest,i:number)=><details key={r.request_id} open={open(r)} className="group rounded-lg border border-[var(--gl-hairline)] bg-[var(--gl-paper)]">
       <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-3 group-open:border-b group-open:border-[var(--gl-hairline)]">
-        <div className="flex items-center gap-2 text-sm font-semibold">
+        <div className="flex items-center gap-2 text-sm font-semibold"><span aria-hidden="true" className="inline-block text-[var(--gl-ink-muted)] transition-transform group-open:rotate-90">▸</span>
           {r.status==='running'?<Loader2 size={16} className="animate-spin text-[var(--gl-green)]" aria-hidden="true"/>:<CheckCircle2 size={16} className="text-[var(--gl-green)]" aria-hidden="true"/>}
           {r.kind==='changes'?(es?'Nuevas versiones':'New versions'):(es?'Nuevas propuestas':'New proposals')} · {tr(STATUS[r.status]||STATUS.partial)}
         </div>
@@ -52,9 +53,9 @@ export default function MarketingProgress({token,es,onOpen}:{token:string;es:boo
         </li>;})}
       </ul>
     </details>;
-  const older=sorted.slice(1).filter(r=>r.status!=='running');
+  const older=sorted.filter(r=>r.status!=='running'&&r!==latest);
   return <section aria-label={es?'Solicitudes en curso':'Requests in progress'} className="space-y-3">
-    {sorted.map((r,i)=>open(r,i)?card(r,i):null)}
+    {sorted.map((r,i)=>open(r)||r===latest?card(r,i):null)}
     {older.length>0&&<details className="rounded-lg border border-[var(--gl-hairline)] bg-[var(--gl-paper)]">
       <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-[var(--gl-ink-muted)]">{es?`Ejecuciones anteriores (${older.length})`:`Earlier runs (${older.length})`}</summary>
       <div className="space-y-2 p-3">{older.map(r=>card(r,1))}</div></details>}
