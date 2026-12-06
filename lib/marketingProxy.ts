@@ -4,7 +4,7 @@ import {draftId, exactKeys, MAX_PACKET, receiptValid,rowValid,verifyEmail,verify
 import {isFilingQueue,validCampaign} from './marketingQueue.ts';
 import {batchHash,batchList,batchRow,batchTurn} from './marketingBatch.ts';
 const uuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
-const readRoute = new RegExp(`^(capabilities|proposals|proposals/${uuid}(?:/history|/revisions/[1-9][0-9]*(?:/(?:pdf|contact))?)?)$`);
+const readRoute = new RegExp(`^(capabilities|progress|proposals|proposals/${uuid}(?:/history|/revisions/[1-9][0-9]*(?:/(?:pdf|contact))?)?)$`);
 const ownerRoute = new RegExp(`^proposals/${uuid}/owner-reviews$`);
 const filingRoute = new RegExp(`^proposals/${uuid}/queue$`);
 const privateHeaders = { 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer' };

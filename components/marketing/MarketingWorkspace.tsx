@@ -12,6 +12,7 @@ import OwnerDocumentDrafts from './OwnerDocumentDrafts';
 import MarketingOwnerReview from './MarketingOwnerReview';
 import MarketingFiling from './MarketingFiling';
 import MarketingBatchRequests from './MarketingBatchRequests';
+import MarketingProgress from './MarketingProgress';
 import {filingQueues,queueLabels,type FilingQueue} from '@/lib/marketingQueue';
 import styles from './MarketingWorkspace.module.css';
 
@@ -143,6 +144,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
       <button className={tab(false)} onClick={()=>switchView(true)}>{tr('Private drafts','Borradores privados')}</button><span className={tab(true)} aria-current="page">{tr('Marketing proposals','Propuestas de marketing')}</span></nav>}
     {error&&<p role="alert" className={styles.notice}>{error}</p>}
     {batches}
+    {allowed&&caps?.role==='OWNER'&&<MarketingProgress token={token} es={language==='es'} onOpen={id=>{setInternalSelection(id);choose(id);}}/>}
     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(320px,2fr)_3fr] [&>*]:min-w-0">
     {allowed&&<div className={selected?'hidden lg:block':''}><div className="space-y-3"><div className="flex flex-wrap items-center justify-between border-b border-[var(--gl-hairline)]">
       {filing?<nav aria-label="Marketing queues" className="flex flex-wrap">
