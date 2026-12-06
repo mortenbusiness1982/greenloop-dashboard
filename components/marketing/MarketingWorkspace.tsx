@@ -3,7 +3,7 @@ import {useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {getToken} from '@/lib/auth';
 import {WorkspaceHeader} from '@/components/crm/WorkspaceHeader';
 import {useDashboardLanguage} from '@/components/crm/DashboardLanguage';
-import {ArrowLeft,Archive,ChevronLeft,ChevronRight,Clock,FileText,RefreshCw,Search,Trash2,X} from 'lucide-react';
+import {ArrowLeft,Archive,ChevronLeft,ChevronRight,Clock,FileText,RefreshCw,Search,Send,Trash2,X} from 'lucide-react';
 import {badge,control,iconButton,tab} from './draftPresentation';
 import {marketingRequest,assertDraftOnly,type MarketingState,type MarketingSummary,type MarketingDetail,type MarketingCapabilities,type MarketingEvent,type MarketingRevision,type MarketingHistory} from '@/lib/marketingApi';
 import MarketingRevisionContent from './MarketingRevisionContent';
@@ -13,6 +13,7 @@ import MarketingOwnerReview from './MarketingOwnerReview';
 import MarketingFiling from './MarketingFiling';
 import MarketingBatchRequests from './MarketingBatchRequests';
 import MarketingProgress from './MarketingProgress';
+import MarketingEmailPreview,{TestSendButton} from './MarketingEmailPreview';
 import {filingQueues,queueLabels,type FilingQueue} from '@/lib/marketingQueue';
 import styles from './MarketingWorkspace.module.css';
 
@@ -195,6 +196,31 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   </div>;
 }
 
+// Outreach-style actions for one proposal. "Enviar" stays off until sending to prospects is built and approved.
+function ProposalActions({token,record,revision,es,owner,refresh}:{token:string;record:MarketingState;revision:number;es:boolean;owner:boolean;refresh:()=>void}){
+  const [busy,setBusy]=useState(''),[msg,setMsg]=useState('');
+  const move=async(queue:FilingQueue)=>{
+    if(queue==='deleted' && !window.confirm(es?'¿Mover esta propuesta a la papelera?':'Move this proposal to Deleted items?'))return;
+    setBusy(queue);setMsg('');
+    try{const saved=await marketingRequest<MarketingState>(token,`proposals/${record.proposal_id}/queue`,{signal:new AbortController().signal,
+        body:{expected_state_version:record.state_version,queue_state:queue,campaign:record.campaign??''}});
+      assertDraftOnly(saved);refresh();}
+    catch{setMsg(es?'No se ha podido confirmar. Actualiza e inténtalo de nuevo.':'Not confirmed. Refresh and try again.');}
+    finally{setBusy('');}
+  };
+  const btn='inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-bold disabled:opacity-50';
+  return <div className="flex flex-wrap items-start gap-2" role="group" aria-label={es?'Acciones':'Actions'}>
+    <button type="button" disabled title={es?'El envío a clientes se activará cuando esté construido y aprobado':'Sending to prospects is switched on once built and approved'}
+      className={btn+' bg-[var(--gl-green)] text-white'}><Send size={16} aria-hidden="true"/>{es?'Enviar':'Send'}</button>
+    {owner&&<TestSendButton token={token} proposalId={record.proposal_id} revision={revision} es={es}/>}
+    {record.queue_state!=='saved_for_later'&&<button type="button" disabled={!!busy} onClick={()=>void move('saved_for_later')} className={btn+' border border-[var(--gl-hairline)] bg-white text-[var(--gl-ink)]'}><Clock size={16} aria-hidden="true"/>{es?'Guardar para después':'Save for later'}</button>}
+    {record.queue_state!=='drafted'&&<button type="button" disabled={!!busy} onClick={()=>void move('drafted')} className={btn+' border border-[var(--gl-hairline)] bg-white text-[var(--gl-ink)]'}><FileText size={16} aria-hidden="true"/>{es?'Volver a borradores':'Back to drafts'}</button>}
+    {record.queue_state!=='disregarded'&&<button type="button" disabled={!!busy} onClick={()=>void move('disregarded')} className={btn+' border border-red-200 bg-red-50 text-red-700'}><X size={16} aria-hidden="true"/>{es?'Descartar':'Disregard'}</button>}
+    {record.queue_state!=='deleted'&&<button type="button" disabled={!!busy} onClick={()=>void move('deleted')} className={btn+' border border-red-200 bg-red-50 text-red-700'}><Trash2 size={16} aria-hidden="true"/>{es?'Papelera':'Delete'}</button>}
+    {msg&&<p role="alert" className="w-full text-sm">{msg}</p>}
+  </div>;
+}
+
 const historyLimit=10;
 function ProposalDetail({token,id,revision,caps,choose,refresh,internalRow}:{token:string;id:string;revision:number;caps:MarketingCapabilities;choose:(r:number)=>void;refresh:()=>void;internalRow:boolean}) {
   const {language}=useDashboardLanguage();
@@ -231,11 +257,13 @@ function ProposalDetail({token,id,revision,caps,choose,refresh,internalRow}:{tok
     <label>{es?'Revisión inmutable':'Immutable revision'}<select value={current.revision} onChange={e=>choose(Number(e.target.value))}>{numbers.map(n=><option key={n} value={n}>{es?'Revisión':'Revision'} {n}{n===detail.revision?(es?' · actual':' · current'):''}</option>)}</select></label>
     <details><summary className="cursor-pointer text-xs text-[var(--gl-ink-muted)]">{es?'Detalles técnicos':'Technical details'}</summary><p>{current.created_at} · {es?'Tarea':'Task'} {current.task_id??(es?'no disponible':'unavailable')}</p><code>{current.content_sha256}</code></details>
     <p>{es?'Estado de revisión actual:':'Current owner state:'} <strong>{detail.owner_review_status}</strong></p>
+    {!historical&&caps.capabilities.includes('marketing.owner.queue')&&<ProposalActions key={'a'+detail.state_version} token={token} record={detail} revision={current.revision} es={es} owner={caps.role==='OWNER'} refresh={refresh}/>}
     {!historical&&caps.capabilities.includes('marketing.owner.queue')&&<MarketingFiling key={detail.state_version} record={detail} internalOnly={internalOnly} token={token} es={es} refresh={refresh}/>}
     {historical&&<div className={styles.notice}>Historical immutable content. Current review states above refer to revision {detail.revision}; events below show their exact revision bindings.</div>}
     <nav aria-label="Proposal sections" className="grid grid-cols-2 border-b border-[var(--gl-hairline)] bg-[var(--gl-bg-cream)] sm:flex">
       {[['marketing-email',es?'Correo y PDF':'Email & PDF'],['marketing-recipient',es?'Verificación':'Verification'],['marketing-owner-review',es?'Revisión del responsable':'Owner review'],['marketing-history',es?'Historial':'History']].map(([key,label])=><a className="inline-flex min-h-11 items-center px-3 text-sm" href={'#'+key} key={key}>{label}</a>)}</nav>
-    <MarketingRevisionContent content={current.content} es={es} emailOnly/>
+    <MarketingEmailPreview key={'p'+current.revision} token={token} proposalId={id} revision={current.revision} es={es}/>
+    <details><summary className="cursor-pointer text-sm">{es?'Texto del correo':'Email text'}</summary><MarketingRevisionContent content={current.content} es={es} emailOnly/></details>
     {caps.capabilities.includes('marketing.contact.read')&&<div key={current.revision}>
       <MarketingStoredPdf autoLoad token={token} proposalId={id} revision={current.revision} sha256={current.content.pdf.sha256} size={current.content.pdf.size_bytes} es={es}/>
     </div>}
