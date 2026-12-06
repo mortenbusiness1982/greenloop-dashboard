@@ -14,7 +14,7 @@ import MarketingFiling from './MarketingFiling';
 import MarketingBatchRequests from './MarketingBatchRequests';
 import MarketingProgress from './MarketingProgress';
 import MarketingEmailPreview,{TestSendButton} from './MarketingEmailPreview';
-import SendControl from './MarketingSend';
+import MarketingProposalEditor from './MarketingProposalEditor';
 import {filingQueues,queueLabels,type FilingQueue} from '@/lib/marketingQueue';
 import styles from './MarketingWorkspace.module.css';
 
@@ -180,20 +180,19 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
         {!error&&items.map(item=><div key={item.proposal_id} className={'flex items-start gap-1 '+(selected===item.proposal_id?'bg-[var(--gl-card-cream)]':'')}>
           {filing&&<label className="flex min-h-11 min-w-11 items-center justify-center"><input type="checkbox" className="h-4 w-4" checked={checked.has(item.proposal_id)} disabled={!!bulk} onChange={()=>toggle(item.proposal_id)} aria-label={tr('Select ','Seleccionar ')+item.company.name}/></label>}
           <button id={'marketing-row-'+item.proposal_id} aria-current={selected===item.proposal_id?'true':undefined} className="block min-w-0 flex-1 px-2 py-3 text-left hover:bg-[var(--gl-card-cream)]" onClick={()=>{lastRow.current=item.proposal_id;setInternalSelection(item.internal_only===true?item.proposal_id:'');queueScroll.current=document.getElementById('marketing-queue')?.scrollTop||0;choose(item.proposal_id);if(window.innerWidth<1024)window.scrollTo(0,0);}}>
-          <span className="flex items-start justify-between gap-2"><strong className="min-w-0 break-words text-sm">{item.company.name}</strong><span className={badge}>{item.owner_review_status.replaceAll('_',' ')}</span></span>
+          <span className="flex items-start justify-between gap-2"><strong className="min-w-0 break-words text-sm">{item.company.name}</strong>{item.internal_only!==true&&<span className={badge}>{item.owner_review_status.replaceAll('_',' ')}</span>}</span>
           {item.email_subject&&<span className="mt-1 block line-clamp-2 text-sm">{item.email_subject}</span>}
-          <span className="mt-1 block break-words text-xs text-[var(--gl-ink-muted)]">{item.internal_only===true?<strong>{tr('Internal only · Not eligible for approval or sending','Solo uso interno · No apto para aprobación ni envío')}</strong>:item.recipient?.display_name&&item.recipient.verified_at?
+          <span className="mt-1 block break-words text-xs text-[var(--gl-ink-muted)]">{item.internal_only===true?[item.recipient?.display_name,item.recipient?.decision_role].filter(Boolean).join(' · '):item.recipient?.display_name&&item.recipient.verified_at?
             [item.recipient.display_name,item.recipient.decision_role,tr('Verification recorded','Verificación registrada')].filter(Boolean).join(' · '):tr('Recipient verification unavailable','Verificación del destinatario no disponible')}</span>
-          <span className="mt-2 block text-xs">{[item.sector,item.campaign,item.queue_state&&queueLabels[item.queue_state]?.[language==='es'?1:0],item.proposal_type,'R'+item.revision,item.updated_at?.slice(0,10)||item.created_at?.slice(0,10),item.synthetic_fixture?'SYNTHETIC FIXTURE':''].filter(Boolean).join(' · ')}</span>
+          <span className="mt-2 block text-xs">{[item.campaign||item.sector,'v'+item.revision,item.updated_at?.slice(0,10)||item.created_at?.slice(0,10),item.synthetic_fixture?'SYNTHETIC FIXTURE':''].filter(Boolean).join(' · ')}</span>
         </button></div>)}</div></section></div></div>}
     {allowed&&caps&&<div className={selected?'':'hidden lg:block'}>
       {selected?<><button className="inline-flex min-h-11 items-center gap-2 text-sm font-medium lg:hidden" onClick={()=>choose('')}><ArrowLeft size={16}/>{tr('Back to proposals','Volver a propuestas')}</button>
-      <article className={styles.root+' '+styles.detail} aria-label="Persistent proposal details">
+      <article className={styles.root+' '+styles.detail} aria-label="Proposal">
         <ProposalDetail key={selected+':'+refresh} token={token} id={selected} internalRow={selected===internalSelection} revision={revision} caps={caps} choose={r=>choose(selected,r)} refresh={()=>setRefresh(x=>x+1)}/>
       </article></>:<p className="p-6 text-sm text-[var(--gl-ink-muted)]">{tr('Select a proposal to view its email and PDF.','Selecciona una propuesta para ver su email y su PDF.')}</p>}
     </div>}
     </div>
-    {caps&&<small className="text-[var(--gl-ink-muted)]">Marketing role: {caps.role}</small>}
   </div>;
 }
 
@@ -211,7 +210,6 @@ function ProposalActions({token,record,revision,es,owner,refresh}:{token:string;
   };
   const btn='inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-bold disabled:opacity-50';
   return <div className="flex flex-wrap items-start gap-2" role="group" aria-label={es?'Acciones':'Actions'}>
-    {owner&&<SendControl token={token} proposalId={record.proposal_id} revision={revision} company={(record as Partial<MarketingSummary>).company?.name??''} es={es}/>}
     {owner&&<TestSendButton token={token} proposalId={record.proposal_id} revision={revision} es={es}/>}
     {record.queue_state!=='saved_for_later'&&<button type="button" disabled={!!busy} onClick={()=>void move('saved_for_later')} className={btn+' border border-[var(--gl-hairline)] bg-white text-[var(--gl-ink)]'}><Clock size={16} aria-hidden="true"/>{es?'Guardar para después':'Save for later'}</button>}
     {record.queue_state!=='drafted'&&<button type="button" disabled={!!busy} onClick={()=>void move('drafted')} className={btn+' border border-[var(--gl-hairline)] bg-white text-[var(--gl-ink)]'}><FileText size={16} aria-hidden="true"/>{es?'Volver a borradores':'Back to drafts'}</button>}
@@ -251,6 +249,8 @@ function ProposalDetail({token,id,revision,caps,choose,refresh,internalRow}:{tok
     return <p role="alert">Unexpected Marketing history page. Refresh records before review.</p>;
   const numbers=[...new Set([detail.revision,current.revision,...history.revisions.map(r=>r.revision)])];
   const contact=internalOnly || current.content.internal_only?null:current.content.contact;
+  if(internalOnly && current.content.internal_only && caps.role==='OWNER' && caps.capabilities.includes('marketing.owner.queue'))
+    return <MarketingProposalEditor key={current.revision+':'+detail.state_version} token={token} detail={detail} current={current} numbers={numbers.sort((a,b)=>b-a)} choose={choose} refresh={refresh} es={es} ownerReviews={history.owner_reviews}/>;
   return <>
     <span className={styles.badge}>{current.content.synthetic_fixture?(es?'DATOS SINTÉTICOS · ':'SYNTHETIC FIXTURE · '):''}{current.content.proposal_type} · {es?'borrador':'drafted'}</span><h2>{current.content.company.name}</h2>
     {internalOnly&&<p className={styles.notice}><strong>{es?'Solo uso interno':'Internal only'}</strong> · {es?'No apto para aprobación ni envío.':'Not eligible for approval or sending.'}</p>}

@@ -27,26 +27,36 @@ export default function MarketingProgress({token,es,onOpen}:{token:string;es:boo
   },[token,running]);
   if(!requests?.length)return null;
   const tr=(p:[string,string])=>p[es?1:0];
-  return <section aria-label={es?'Solicitudes en curso':'Requests in progress'} className="space-y-3">
-    {requests.slice(0,3).map(r=><div key={r.request_id} className="rounded-lg border border-[var(--gl-hairline)] bg-[var(--gl-paper)]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gl-hairline)] px-4 py-3">
+  // Newest first: running runs and the latest one stay open; older runs fold away. A failure for a company that a
+  // later run finished is shown as replaced, not as an open problem.
+  const sorted=[...requests].sort((a,b)=>b.started_at.localeCompare(a.started_at));
+  const doneAfter=(r:ProgressRequest,domain:string)=>sorted.some(o=>o.started_at>r.started_at&&o.items.some(i=>i.domain===domain&&i.step==='done'));
+  const open=(r:ProgressRequest,i:number)=>r.status==='running'||i===0;
+  const card=(r:ProgressRequest,i:number)=><details key={r.request_id} open={open(r,i)} className="group rounded-lg border border-[var(--gl-hairline)] bg-[var(--gl-paper)]">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-3 group-open:border-b group-open:border-[var(--gl-hairline)]">
         <div className="flex items-center gap-2 text-sm font-semibold">
           {r.status==='running'?<Loader2 size={16} className="animate-spin text-[var(--gl-green)]" aria-hidden="true"/>:<CheckCircle2 size={16} className="text-[var(--gl-green)]" aria-hidden="true"/>}
           {r.kind==='changes'?(es?'Nuevas versiones':'New versions'):(es?'Nuevas propuestas':'New proposals')} · {tr(STATUS[r.status]||STATUS.partial)}
         </div>
         <div className="text-xs text-[var(--gl-ink-muted)]">{r.summary} · {es?'iniciada':'started'} {time(r.started_at)} · {es?'actualizada':'updated'} {time(r.updated_at)}</div>
-      </div>
+      </summary>
       <ul className="divide-y divide-[var(--gl-hairline)]">
-        {r.items.map(it=><li key={it.domain} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
+        {r.items.map(it=>{const replaced=it.step==='failed'&&doneAfter(r,it.domain);return <li key={it.domain} className={'flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm'+(replaced?' opacity-50':'')}>
           <span className="min-w-0 break-words font-medium">{it.company}</span>
           <span className="flex items-center gap-2 text-xs">
             {it.step==='done'?<CheckCircle2 size={14} className="text-[var(--gl-green)]" aria-hidden="true"/>:it.step==='skipped'?<MinusCircle size={14} className="text-[var(--gl-ink-muted)]" aria-hidden="true"/>:
-              it.step==='failed'?<XCircle size={14} className="text-red-700" aria-hidden="true"/>:<Loader2 size={14} className={it.step==='queued'?'text-[var(--gl-ink-muted)]':'animate-spin text-[var(--gl-green)]'} aria-hidden="true"/>}
-            <span>{tr(STEP[it.step]||STEP.queued)}{it.revision&&it.step==='done'?` · v${it.revision}`:''}{it.note?' · '+it.note:''}</span>
+              it.step==='failed'?<XCircle size={14} className={replaced?'text-[var(--gl-ink-muted)]':'text-red-700'} aria-hidden="true"/>:<Loader2 size={14} className={it.step==='queued'?'text-[var(--gl-ink-muted)]':'animate-spin text-[var(--gl-green)]'} aria-hidden="true"/>}
+            <span>{replaced?(es?'Sustituida por una versión posterior':'Replaced by a later version'):<>{tr(STEP[it.step]||STEP.queued)}{it.revision&&it.step==='done'?` · v${it.revision}`:''}{it.note?' · '+it.note:''}</>}</span>
             {it.proposal_id&&it.step==='done'&&<button type="button" className="font-semibold text-[var(--gl-green-deep)] underline" onClick={()=>onOpen(it.proposal_id as string)}>{es?'Ver':'Open'}</button>}
           </span>
-        </li>)}
+        </li>;})}
       </ul>
-    </div>)}
+    </details>;
+  const older=sorted.slice(1).filter(r=>r.status!=='running');
+  return <section aria-label={es?'Solicitudes en curso':'Requests in progress'} className="space-y-3">
+    {sorted.map((r,i)=>open(r,i)?card(r,i):null)}
+    {older.length>0&&<details className="rounded-lg border border-[var(--gl-hairline)] bg-[var(--gl-paper)]">
+      <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-[var(--gl-ink-muted)]">{es?`Ejecuciones anteriores (${older.length})`:`Earlier runs (${older.length})`}</summary>
+      <div className="space-y-2 p-3">{older.map(r=>card(r,1))}</div></details>}
   </section>;
 }
