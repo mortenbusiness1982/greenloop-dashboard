@@ -33,7 +33,7 @@ export default function MarketingProgress({token,es,onOpen}:{token:string;es:boo
   const doneAfter=(r:ProgressRequest,domain:string)=>sorted.some(o=>o.started_at>r.started_at&&o.items.some(i=>i.domain===domain&&i.step==='done'));
   const open=(r:ProgressRequest)=>r.status==='running';
   const latest=sorted.find(r=>r.status!=='running');
-  const card=(r:ProgressRequest,i:number)=><details key={r.request_id} open={open(r)} className="group rounded-lg border border-[var(--gl-hairline)] bg-[var(--gl-paper)]">
+  const card=(r:ProgressRequest)=><details key={r.request_id} open={open(r)} className="group rounded-lg border border-[var(--gl-hairline)] bg-[var(--gl-paper)]">
       <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-3 group-open:border-b group-open:border-[var(--gl-hairline)]">
         <div className="flex items-center gap-2 text-sm font-semibold"><span aria-hidden="true" className="inline-block text-[var(--gl-ink-muted)] transition-transform group-open:rotate-90">▸</span>
           {r.status==='running'?<Loader2 size={16} className="animate-spin text-[var(--gl-green)]" aria-hidden="true"/>:<CheckCircle2 size={16} className="text-[var(--gl-green)]" aria-hidden="true"/>}
@@ -55,9 +55,9 @@ export default function MarketingProgress({token,es,onOpen}:{token:string;es:boo
     </details>;
   const older=sorted.filter(r=>r.status!=='running'&&r!==latest);
   return <section aria-label={es?'Solicitudes en curso':'Requests in progress'} className="space-y-3">
-    {sorted.map((r,i)=>open(r)||r===latest?card(r,i):null)}
+    {sorted.map(r=>open(r)||r===latest?card(r):null)}
     {older.length>0&&<details className="rounded-lg border border-[var(--gl-hairline)] bg-[var(--gl-paper)]">
       <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-[var(--gl-ink-muted)]">{es?`Ejecuciones anteriores (${older.length})`:`Earlier runs (${older.length})`}</summary>
-      <div className="space-y-2 p-3">{older.map(r=>card(r,1))}</div></details>}
+      <div className="space-y-2 p-3">{older.map(r=>card(r))}</div></details>}
   </section>;
 }

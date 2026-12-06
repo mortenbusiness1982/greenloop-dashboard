@@ -15,6 +15,8 @@ import MarketingBatchRequests from './MarketingBatchRequests';
 import MarketingProgress from './MarketingProgress';
 import MarketingEmailPreview,{TestSendButton} from './MarketingEmailPreview';
 import MarketingProposalEditor from './MarketingProposalEditor';
+import MarketingNewRequest from './MarketingNewRequest';
+import MarketingSendsList,{useSends,isReady,isSent} from './MarketingSendsList';
 import {filingQueues,queueLabels,type FilingQueue} from '@/lib/marketingQueue';
 import styles from './MarketingWorkspace.module.css';
 
@@ -74,7 +76,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   const {language}=useDashboardLanguage(),tr=(en:string,es:string)=>language==='es'?es:en;
   const [offset,setOffset]=useState(0),[sector,setSector]=useState(''),[reviewFilter,setReviewFilter]=useState('');
   const [query,setQuery]=useState(''),[search,setSearch]=useState('');
-  const [queue,setQueue]=useState<FilingQueue|'all'>('drafted');
+  const [queue,setQueue]=useState<FilingQueue|'all'|'sent'>('drafted');
   const [campaignInput,setCampaignInput]=useState(''),[campaign,setCampaign]=useState('');
   const lastRow=useRef(''),queueScroll=useRef(0);
   const [refresh,setRefresh]=useState(0);
@@ -89,10 +91,13 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   const ownerTab=canUpload || agentDraftRead && caps?.enabled===true && caps.send_authorized===false && caps.capabilities.includes('marketing.owner.drafts.read');
   const showFiles=ownerTab && privateView;
   const filing=!!allowed && caps?.capabilities.includes('marketing.owner.queue');
-  const filters={...(sector?{sector}:{}),...(reviewFilter?{owner_review_status:reviewFilter}:{}),...(filing&&queue!=='all'?{queue_state:queue}:{})};
+  const owner=caps?.role==='OWNER';
+  const sendView=owner&&(queue==='ready_to_send'||queue==='sent')?(queue==='sent'?'sent':'ready'):null;
+  const sends=useSends(token,refresh);
+  const filters={...(sector?{sector}:{}),...(reviewFilter?{owner_review_status:reviewFilter}:{}),...(filing&&queue!=='all'&&queue!=='sent'?{queue_state:queue}:{})};
   const searchBody=search || filing&&campaign ? JSON.stringify({...(search?{q:search}:{}),...(filing&&campaign?{campaign}:{}),limit:50,offset,...filters}) : '';
   const params=new URLSearchParams({limit:'50',offset:String(offset),...filters});
-  const list=useRead<{items:MarketingSummary[];has_more?:boolean;queue_counts?:Record<FilingQueue,number>}>(token,allowed&&!showFiles?
+  const list=useRead<{items:MarketingSummary[];has_more?:boolean;queue_counts?:Record<FilingQueue,number>}>(token,allowed&&!showFiles&&!sendView?
     (searchBody?'proposals/search':'proposals?'+params):'',refresh,searchBody);
   const counts=list?.data?.queue_counts;
   const items=Array.isArray(list?.data?.items)?list.data.items:[];
@@ -146,14 +151,16 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
       <button className={tab(false)} onClick={()=>switchView(true)}>{tr('Private drafts','Borradores privados')}</button><span className={tab(true)} aria-current="page">{tr('Marketing proposals','Propuestas de marketing')}</span></nav>}
     {error&&<p role="alert" className={styles.notice}>{error}</p>}
     {batches}
-    {allowed&&caps?.role==='OWNER'&&<MarketingProgress token={token} es={language==='es'} onOpen={id=>{setInternalSelection(id);choose(id);}}/>}
+    {allowed&&caps?.role==='OWNER'&&<MarketingNewRequest token={token} es={language==='es'} onSent={()=>setRefresh(x=>x+1)}/>}
+    {allowed&&caps?.role==='OWNER'&&<MarketingProgress key={'pg'+refresh} token={token} es={language==='es'} onOpen={id=>{setInternalSelection(id);choose(id);}}/>}
     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(320px,2fr)_3fr] [&>*]:min-w-0">
     {allowed&&<div className={selected?'hidden lg:block':''}><div className="space-y-3"><div className="flex flex-wrap items-center justify-between border-b border-[var(--gl-hairline)]">
       {filing?<nav aria-label="Marketing queues" className="flex flex-wrap">
-        {([...filingQueues,'all'] as const).map(q=><button key={q} type="button" className={tab(queue===q)} aria-pressed={queue===q} onClick={()=>{setOffset(0);setQueue(q);setChecked(new Set());}}>
-          {q==='all'?tr('All statuses','Todos los estados'):queueLabels[q][language==='es'?1:0]} {q!=='all' && counts?.[q]}
+        {([...filingQueues,...(owner?['sent'] as const:[]),'all'] as const).map(q=><button key={q} type="button" className={tab(queue===q)} aria-pressed={queue===q} onClick={()=>{setOffset(0);setQueue(q);setChecked(new Set());}}>
+          {q==='all'?tr('All statuses','Todos los estados'):q==='sent'?tr('Sent','Enviadas'):queueLabels[q][language==='es'?1:0]} {q==='sent'?sends?.filter(isSent).length:q==='ready_to_send'&&owner?sends?.filter(isReady).length:q!=='all' && counts?.[q]}
         </button>)}</nav>:<span className={tab(true)}>{tr('Drafted','Borradores')}</span>}
-      <small className="text-[var(--gl-ink-muted)]">{tr('Preparation only · no send','Solo preparación · sin envío')}</small></div>
+      </div>
+      {sendView?<MarketingSendsList rows={sends} mode={sendView} es={language==='es'} selected={selected} onOpen={id=>{setInternalSelection(id);choose(id);if(window.innerWidth<1024)window.scrollTo(0,0);}}/>:<>
       <form className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" onSubmit={e=>{e.preventDefault();setOffset(0);setSearch(query.trim());setCampaign(campaignInput.trim());}}>
         <div className="flex min-w-0 gap-1"><input aria-label="Search proposals" type="search" maxLength={160} className={control} placeholder={tr('Search proposals','Buscar propuestas')} value={query} onChange={e=>{setQuery(e.target.value);if(!e.target.value){setSearch('');setOffset(0);}}}/>
           <button type="submit" className={iconButton+' shrink-0'} aria-label="Apply search" title="Apply search"><Search size={16}/></button></div>
@@ -185,7 +192,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
           <span className="mt-1 block break-words text-xs text-[var(--gl-ink-muted)]">{item.internal_only===true?[item.recipient?.display_name,item.recipient?.decision_role].filter(Boolean).join(' · '):item.recipient?.display_name&&item.recipient.verified_at?
             [item.recipient.display_name,item.recipient.decision_role,tr('Verification recorded','Verificación registrada')].filter(Boolean).join(' · '):tr('Recipient verification unavailable','Verificación del destinatario no disponible')}</span>
           <span className="mt-2 block text-xs">{[item.campaign||item.sector,'v'+item.revision,item.updated_at?.slice(0,10)||item.created_at?.slice(0,10),item.synthetic_fixture?'SYNTHETIC FIXTURE':''].filter(Boolean).join(' · ')}</span>
-        </button></div>)}</div></section></div></div>}
+        </button></div>)}</div></section></>}</div></div>}
     {allowed&&caps&&<div className={selected?'':'hidden lg:block'}>
       {selected?<><button className="inline-flex min-h-11 items-center gap-2 text-sm font-medium lg:hidden" onClick={()=>choose('')}><ArrowLeft size={16}/>{tr('Back to proposals','Volver a propuestas')}</button>
       <article className={styles.root+' '+styles.detail} aria-label="Proposal">

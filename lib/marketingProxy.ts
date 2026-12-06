@@ -4,11 +4,11 @@ import {draftId, exactKeys, MAX_PACKET, receiptValid,rowValid,verifyEmail,verify
 import {isFilingQueue,validCampaign} from './marketingQueue.ts';
 import {batchHash,batchList,batchRow,batchTurn} from './marketingBatch.ts';
 const uuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
-const readRoute = new RegExp(`^(capabilities|progress|sends|proposals|proposals/${uuid}(?:/history|/send|/revisions/[1-9][0-9]*(?:/(?:pdf|contact|email-preview))?)?)$`);
+const readRoute = new RegExp(`^(capabilities|progress|sends|playbooks|requests|proposals|proposals/${uuid}(?:/history|/send|/revisions/[1-9][0-9]*(?:/(?:pdf|contact|email-preview))?)?)$`);
 const ownerRoute = new RegExp(`^proposals/${uuid}/owner-reviews$`);
 const filingRoute = new RegExp(`^proposals/${uuid}/queue$`);
 const testSendRoute = new RegExp(`^proposals/${uuid}/test-send$`);
-const sendRoute = new RegExp(`^(proposals/${uuid}/(approve-send|cancel-send|send)|opt-outs)$`);
+const sendRoute = new RegExp(`^(proposals/${uuid}/(approve-send|cancel-send|send)|opt-outs|requests)$`);
 const privateHeaders = { 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer' };
 function error(status:number, message:string) { return Response.json({error:message},{status,headers:privateHeaders}); }
 export async function proxyMarketing(request:Request, path:string[], options:{enabled:boolean;ownerFiles?:boolean;agentDraftRead?:boolean;batchStaging?:boolean;origin?:string;fetcher?:typeof fetch}) {
@@ -79,8 +79,11 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
       }
       else if(sendRoute.test(route)){
         const rev=(v:unknown)=>Number.isSafeInteger(v) && (v as number)>=1 && (v as number)<=1000;
-        const kind=route.endsWith('/approve-send')?'approve':route.endsWith('/cancel-send')?'cancel':route==='opt-outs'?'optout':'send';
+        const kind=route.endsWith('/approve-send')?'approve':route.endsWith('/cancel-send')?'cancel':route==='opt-outs'?'optout':route==='requests'?'request':'send';
+        const text=(v:unknown,max:number)=>typeof v==='string'&&v.length<=max&&!/[\p{Cc}\p{Cf}@]/u.test(v);
         const ok=kind==='approve'?exactKeys(value,['revision'])&&rev(value.revision):kind==='cancel'?exactKeys(value,[]):
+          kind==='request'?exactKeys(value,['sector','drafts','companies','note'])&&typeof value.sector==='string'&&/^[a-z][a-z0-9-]{1,40}$/.test(value.sector)&&
+            Number.isInteger(value.drafts)&&value.drafts>=1&&value.drafts<=10&&Array.isArray(value.companies)&&value.companies.length<=10&&value.companies.every((c:unknown)=>text(c,100))&&text(value.note,300):
           kind==='send'?exactKeys(value,['revision','confirm_email'])&&rev(value.revision)&&typeof value.confirm_email==='string'&&value.confirm_email.length<=254:
           exactKeys(value,['value','reason'])&&typeof value.value==='string'&&value.value.length<=254&&typeof value.reason==='string'&&value.reason.length<=200;
         if(!value||!ok)return error(400,'Invalid send request');

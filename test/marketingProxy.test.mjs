@@ -32,6 +32,11 @@ test('send routes: same-origin only, exact bodies, forwarded unchanged',async()=
   assert.equal((await post(base+'/send',{revision:1,confirm_email:'a@b.es',to:'x@y.z'})).status,400);
   assert.equal((await post(base+'/approve-send',{revision:0})).status,400);
   assert.equal((await post('opt-outs',{value:'b.es'})).status,400);
+  assert.equal((await post('requests',{sector:'ecommerce',drafts:11,companies:[],note:''})).status,400);
+  assert.equal((await post('requests',{sector:'ecommerce',drafts:2,companies:['a@b.es'],note:''})).status,400);
+  let req;
+  assert.equal((await post('requests',{sector:'ecommerce',drafts:2,companies:['Wonders'],note:'solo Andalucía'},(url,init)=>{req=init.body;return Response.json({request:{}},{status:201});})).status,201);
+  assert.equal(req,JSON.stringify({sector:'ecommerce',drafts:2,companies:['Wonders'],note:'solo Andalucía'}));
   let sent;
   assert.equal((await post(base+'/send',{revision:2,confirm_email:'a@b.es'},(url,init)=>{sent=[url.href,init.body];return Response.json({send:{status:'sent'}});})).status,200);
   assert.deepEqual(sent,[origin+'/marketing/v1/'+base+'/send',JSON.stringify({revision:2,confirm_email:'a@b.es'})]);
