@@ -16,7 +16,10 @@ const fmt=(s?:string|null,es=true)=>{if(!s)return '';try{return new Date(s).toLo
 function Btn({children,onClick,disabled,loading,tone='primary',title}:{children:ReactNode;onClick:()=>void;disabled?:boolean;loading?:boolean;tone?:'primary'|'neutral'|'danger';title?:string}){
   const t=tone==='danger'?'border-red-600 bg-red-600 text-white hover:bg-red-700':tone==='neutral'?'border-[var(--gl-hairline)] bg-white text-[var(--gl-ink)] hover:bg-[var(--gl-card-cream)]'
     :'border-[var(--gl-green)] bg-[var(--gl-green)] text-white hover:bg-[var(--gl-green-deep)]';
-  return <button type="button" title={title} onClick={onClick} disabled={disabled||loading} className={`min-h-11 rounded-lg border px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${t}`}>{loading?'…':children}</button>;
+  // Inline colours: the workspace stylesheet gives every button a paper background that would hide white text.
+  const c=tone==='danger'?{background:'#dc2626',borderColor:'#dc2626',color:'#fff'}:tone==='neutral'?{background:'#fff',borderColor:'var(--gl-hairline)',color:'var(--gl-ink)'}
+    :{background:'var(--gl-green)',borderColor:'var(--gl-green)',color:'#fff'};
+  return <button type="button" title={title} onClick={onClick} disabled={disabled||loading} style={{...c,borderRadius:8}} className={`min-h-11 rounded-lg border px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${t}`}>{loading?'…':children}</button>;
 }
 const Row=({label,children}:{label:string;children:ReactNode})=><div className="grid gap-1 py-2 sm:grid-cols-[180px_1fr]"><dt className="text-sm text-[var(--gl-ink-muted)]">{label}</dt><dd className="break-words text-sm font-semibold text-[var(--gl-ink)]">{children}</dd></div>;
 
@@ -66,6 +69,7 @@ export default function MarketingProposalEditor({token,detail,current,numbers,ch
     </div>
     <div role="tablist" className="sticky top-16 z-10 mb-4 grid grid-cols-4 border-b border-[var(--gl-hairline)] bg-[var(--gl-bg-cream)] sm:flex">
       {tabs.map(([k,label])=><button key={k} type="button" role="tab" aria-selected={pane===k} onClick={()=>setPane(k)}
+        style={{border:0,borderBottom:'2px solid '+(pane===k?'var(--gl-green)':'transparent'),borderRadius:0,background:'transparent'}}
         className={`min-h-11 min-w-0 border-b-2 px-1 py-2 text-xs font-medium sm:px-4 sm:text-sm ${pane===k?'border-[var(--gl-green)] text-[var(--gl-green-deep)]':'border-transparent text-[var(--gl-ink-muted)]'}`}>{label}</button>)}
     </div>
     <div className="min-w-0 space-y-4">
