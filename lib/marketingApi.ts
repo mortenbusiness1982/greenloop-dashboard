@@ -41,7 +41,7 @@ export async function marketingPdf(token:string,path:string,signal:AbortSignal):
 export type MarketingState = {proposal_id:string;revision:number;content_sha256:string;state_version:number;status:'drafted';mike_verdict:string|null;owner_review_status:string;send_authorized:false;internal_only?:boolean;queue_state?:FilingQueue;campaign?:string};
 export type MarketingSummary = MarketingState & {lead_id:string;company:{name:string;domain:string};sector:string;commercial_stage:string;synthetic_fixture:boolean;
   recipient?:{display_name:string;decision_role:string;verified_at:string}|null;email_subject?:string|null;
-  proposal_type?:MarketingContent['proposal_type'];created_at?:string;updated_at?:string};
+  proposal_type?:MarketingContent['proposal_type'];created_at?:string;updated_at?:string;from_dashboard_request?:boolean};
 export type MarketingRevision = {proposal_id:string;revision:number;task_id:string|null;content_sha256:string;packet_sha256:string;review_manifest_sha256:string;content:MarketingContent;created_at:string};
 export type MarketingEvent = {id:string;proposal_id:string;revision:number;content_sha256:string;state_version:number;comments:string;created_at:string;verdict?:string;decision?:string;review_source?:string;evidence?:{github_comment_id:string;body_sha256:string;observation_sha256:string}};
 export type MarketingDetail = MarketingState & {recipient?:MarketingSummary['recipient'];current:MarketingRevision};
