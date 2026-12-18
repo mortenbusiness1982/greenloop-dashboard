@@ -17,6 +17,7 @@ import MarketingEmailPreview,{TestSendButton} from './MarketingEmailPreview';
 import MarketingProposalEditor from './MarketingProposalEditor';
 import MarketingNewProposals from './MarketingNewProposals';
 import WhenChip from './WhenChip';
+import {sendError} from './MarketingSend';
 import MarketingSendsList,{useSends,isReady,isSent} from './MarketingSendsList';
 import {filingQueues,queueLabels,type FilingQueue} from '@/lib/marketingQueue';
 import styles from './MarketingWorkspace.module.css';
@@ -81,9 +82,12 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   const [view,setView]=useState<'proposals'|'new'>('proposals');
   const [campaignInput,setCampaignInput]=useState(''),[campaign,setCampaign]=useState('');
   const lastRow=useRef(''),queueScroll=useRef(0);
-  const [refresh,setRefresh]=useState(0);
+  const [refresh,setRefresh]=useState(0),[sendRefresh,setSendRefresh]=useState(0);
   const [checked,setChecked]=useState<Set<string>>(()=>new Set());
   const [bulk,setBulk]=useState<{current:number;total:number}|null>(null),[bulkMsg,setBulkMsg]=useState('');
+  const [allDrafts,setAllDrafts]=useState<MarketingSummary[]|null>(null),[selecting,setSelecting]=useState(false);
+  const [approvalBusy,setApprovalBusy]=useState(false);
+  const approvalLock=useRef(false);
   const access=useRead<MarketingCapabilities>(token,'capabilities',refresh);
   const caps=access?.data;
   const batchOwner=batchStaging && caps?.enabled===true && caps.send_authorized===false && Array.isArray(caps.capabilities)&&caps.capabilities.includes('marketing.batch.confirm');
@@ -95,7 +99,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   const filing=!!allowed && caps?.capabilities.includes('marketing.owner.queue');
   const owner=caps?.role==='OWNER';
   const sendView=owner&&(queue==='ready_to_send'||queue==='sent')?(queue==='sent'?'sent':'ready'):null;
-  const sends=useSends(token,refresh);
+  const sends=useSends(token,refresh+sendRefresh,owner);
   const ownerReqs=useRead<{requests:{request_id:string}[]}>(token,owner?'requests':'',refresh);
   const dashboardIds=(ownerReqs?.data?.requests||[]).map(r=>r.request_id);
   const filters={...(sector?{sector}:{}),...(reviewFilter?{owner_review_status:reviewFilter}:{}),...(filing&&queue!=='all'&&queue!=='sent'?{queue_state:queue}:{})};
@@ -120,11 +124,50 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   // Bulk filing uses the same per-proposal queue call as the detail view, one record at a time,
   // each bound to the state version shown in the list. Nothing is sent; internal drafts never go to Ready.
   const pageIds=items.map(i=>i.proposal_id);
+  const approvalEligible=(i:MarketingSummary)=>i.internal_only===true&&i.queue_state==='drafted'&&!(sends||[]).some(r=>
+    r.proposal_id===i.proposal_id&&(isSent(r)||(r.revision===i.revision&&isReady(r))));
+  const currentApprovalRows=(allDrafts||items).filter(i=>checked.has(i.proposal_id)&&approvalEligible(i));
+  const approvalAvailable=owner&&queue==='drafted';
+  const bulkBusy=!!bulk||approvalBusy||selecting;
+  const clearSelection=()=>{setChecked(new Set());setAllDrafts(null);};
+  const selectMatchingDrafts=async()=>{
+    if(!approvalAvailable||bulkBusy)return;
+    setSelecting(true);setBulkMsg('');
+    try{
+      const gathered=new Map<string,MarketingSummary>();
+      for(let page=0;;page+=50){
+        const body=searchBody?{...JSON.parse(searchBody),offset:page}:undefined;
+        const queryParams=new URLSearchParams(params);queryParams.set('offset',String(page));
+        const result=await marketingRequest<{items:MarketingSummary[];has_more?:boolean}>(token,body?'proposals/search':'proposals?'+queryParams,{signal:new AbortController().signal,body});
+        result.items.forEach(row=>{assertDraftOnly(row);if(approvalEligible(row))gathered.set(row.proposal_id,row);});
+        if(!result.has_more)break;
+      }
+      const rows=[...gathered.values()];setAllDrafts(rows);setChecked(new Set(rows.map(r=>r.proposal_id)));
+    }catch{clearSelection();setBulkMsg(tr('Could not select all matching drafts. Refresh and retry.','No se pudieron seleccionar todos los borradores. Actualiza e inténtalo de nuevo.'));}
+    finally{setSelecting(false);}
+  };
+  const approveSelected=async()=>{
+    const rows=currentApprovalRows;if(!rows.length||bulkBusy||approvalLock.current)return;
+    if(!window.confirm(tr(`Approve ${rows.length} selected drafts for sending? Emails will be verified and no message will be sent.`,`¿Aprobar ${rows.length} borradores seleccionados para el envío? Se verificarán los correos y no se enviará ningún mensaje.`)))return;
+    approvalLock.current=true;setApprovalBusy(true);setBulkMsg('');
+    let approved=0;const failures:string[]=[];
+    try{
+      for(const row of rows){
+        try{
+          const r=await marketingRequest<{send:{proposal_id:string;revision:number;status:string}}>(token,`proposals/${row.proposal_id}/approve-send`,{signal:new AbortController().signal,body:{revision:row.revision}});
+          if(r.send?.proposal_id!==row.proposal_id||r.send.revision!==row.revision||!['ready','awaiting_recipient'].includes(r.send.status))throw Error('Approval not confirmed');
+          approved++;
+        }catch(e){failures.push(row.company.name+': '+sendError(e,language==='es'));}
+      }
+      setBulkMsg(tr(`${approved} approved. Verified recipients will become ready to send.`,`${approved} aprobadas. Los destinatarios verificados estarán listos para enviar.`)+(failures.length?' '+failures.join(' | '):''));
+      clearSelection();setRefresh(x=>x+1);
+    }finally{approvalLock.current=false;setApprovalBusy(false);}
+  };
   const allChecked=pageIds.length>0 && pageIds.every(id=>checked.has(id));
   const toggle=(id:string)=>setChecked(prev=>{const next=new Set(prev);if(next.has(id))next.delete(id);else next.add(id);return next;});
   const moveSelected=async(target:FilingQueue)=>{
     const rows=items.filter(i=>checked.has(i.proposal_id) && i.queue_state!==target);
-    if(!rows.length||bulk)return;
+    if(!rows.length||bulkBusy||allDrafts)return;
     if(target==='deleted' && !window.confirm(tr(`Move ${rows.length} proposals to Deleted items?`,`¿Mover ${rows.length} propuestas a la papelera?`)))return;
     let ok=0,failed=0;setBulkMsg('');
     for(const [index,row] of rows.entries()){
@@ -150,50 +193,54 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   if(showFiles)return <>{batches}<OwnerDocumentDrafts canUpload={!!canUpload} token={token} initialId={draftLink} attempted={attemptedDrafts} onProposals={()=>switchView(false)}/></>;
   return <div className="w-full min-w-0 space-y-4">
     <WorkspaceHeader className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-semibold text-[var(--gl-ink)]">{tr('Marketing proposals','Propuestas de marketing')}</h1>
-      <button className={iconButton} title="Refresh records" aria-label="Refresh records" onClick={()=>setRefresh(x=>x+1)} disabled={loading}><RefreshCw size={16}/></button></WorkspaceHeader>
+      <button className={iconButton} title="Refresh records" aria-label="Refresh records" onClick={()=>{clearSelection();setRefresh(x=>x+1);}} disabled={loading||bulkBusy}><RefreshCw size={16}/></button></WorkspaceHeader>
     {ownerTab&&<nav aria-label="Marketing views" className="flex border-b border-[var(--gl-hairline)]">
       <button className={tab(false)} onClick={()=>switchView(true)}>{tr('Private drafts','Borradores privados')}</button><span className={tab(true)} aria-current="page">{tr('Marketing proposals','Propuestas de marketing')}</span></nav>}
     {error&&<p role="alert" className={styles.notice}>{error}</p>}
     {batches}
     {allowed&&owner&&<nav aria-label={tr('Marketing sections','Secciones de marketing')} className="flex border-b border-[var(--gl-hairline)]">
       {([['proposals',tr('Marketing proposals','Propuestas de marketing')],['new',tr('New proposals','Nuevas propuestas')]] as const).map(([v,label])=>
-        <button key={v} type="button" className={tab(view===v)} aria-pressed={view===v} onClick={()=>{setView(v);choose('');}}>{label}</button>)}</nav>}
+        <button key={v} type="button" className={tab(view===v)} aria-pressed={view===v} disabled={bulkBusy} onClick={()=>{clearSelection();setView(v);choose('');}}>{label}</button>)}</nav>}
     {allowed&&owner&&view==='proposals'&&<MarketingProgress key={'pg'+refresh} token={token} es={language==='es'} hideIds={dashboardIds} onOpen={id=>{setInternalSelection(id);choose(id);}}/>}
     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(320px,2fr)_3fr] [&>*]:min-w-0">
     {allowed&&owner&&view==='new'&&<div className={selected?'hidden lg:block':''}><MarketingNewProposals token={token} es={language==='es'} selected={selected} refreshKey={refresh}
       onChanged={()=>setRefresh(x=>x+1)} onOpen={id=>{setInternalSelection(id);choose(id);if(window.innerWidth<1024)window.scrollTo(0,0);}}/></div>}
     {allowed&&!(owner&&view==='new')&&<div className={selected?'hidden lg:block':''}><div className="space-y-3"><div className="flex flex-wrap items-center justify-between border-b border-[var(--gl-hairline)]">
       {filing?<nav aria-label="Marketing queues" className="flex flex-wrap">
-        {([...filingQueues,...(owner?['sent'] as const:[]),'all'] as const).map(q=><button key={q} type="button" className={tab(queue===q)} aria-pressed={queue===q} onClick={()=>{setOffset(0);setQueue(q);setChecked(new Set());}}>
+        {([...filingQueues,...(owner?['sent'] as const:[]),'all'] as const).map(q=><button key={q} type="button" className={tab(queue===q)} aria-pressed={queue===q} disabled={bulkBusy} onClick={()=>{setOffset(0);setQueue(q);clearSelection();}}>
           {q==='all'?tr('All statuses','Todos los estados'):q==='sent'?tr('Sent','Enviadas'):queueLabels[q][language==='es'?1:0]} {q==='sent'?sends?.filter(isSent).length:q==='ready_to_send'&&owner?sends?.filter(isReady).length:q!=='all' && counts?.[q]}
         </button>)}</nav>:<span className={tab(true)}>{tr('Drafted','Borradores')}</span>}
       </div>
-      {sendView?<MarketingSendsList rows={sends} mode={sendView} es={language==='es'} selected={selected} onOpen={id=>{setInternalSelection(id);choose(id);if(window.innerWidth<1024)window.scrollTo(0,0);}}/>:<>
-      <form className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" onSubmit={e=>{e.preventDefault();setOffset(0);setSearch(query.trim());setCampaign(campaignInput.trim());}}>
-        <div className="flex min-w-0 gap-1"><input aria-label="Search proposals" type="search" maxLength={160} className={control} placeholder={tr('Search proposals','Buscar propuestas')} value={query} onChange={e=>{setQuery(e.target.value);if(!e.target.value){setSearch('');setOffset(0);}}}/>
-          <button type="submit" className={iconButton+' shrink-0'} aria-label="Apply search" title="Apply search"><Search size={16}/></button></div>
-        <label className="sr-only" htmlFor="marketing-sector">Sector</label><select className={control} id="marketing-sector" value={sector} onChange={e=>{setSector(e.target.value);setOffset(0);}}>
+      {sendView?<MarketingSendsList key={sendView} token={token} onChanged={()=>setSendRefresh(x=>x+1)} rows={sends} mode={sendView} es={language==='es'} selected={selected} onOpen={id=>{setInternalSelection(id);choose(id);if(window.innerWidth<1024)window.scrollTo(0,0);}}/>:<>
+      <form className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" onSubmit={e=>{e.preventDefault();if(bulkBusy)return;clearSelection();setOffset(0);setSearch(query.trim());setCampaign(campaignInput.trim());}}>
+        <div className="flex min-w-0 gap-1"><input aria-label="Search proposals" disabled={bulkBusy} type="search" maxLength={160} className={control} placeholder={tr('Search proposals','Buscar propuestas')} value={query} onChange={e=>{setQuery(e.target.value);if(!e.target.value){clearSelection();setSearch('');setOffset(0);}}}/>
+          <button type="submit" className={iconButton+' shrink-0'} disabled={bulkBusy} aria-label="Apply search" title="Apply search"><Search size={16}/></button></div>
+        <label className="sr-only" htmlFor="marketing-sector">Sector</label><select className={control} disabled={bulkBusy} id="marketing-sector" value={sector} onChange={e=>{clearSelection();setSector(e.target.value);setOffset(0);}}>
           <option value="">{tr('All sectors','Todos los sectores')}</option>{[...new Set([...(Array.isArray(caps?.sectors)?caps.sectors:[]),sector,...items.map(i=>i.sector)])].filter(s=>typeof s==='string'&&s).sort().map(s=><option key={s}>{s}</option>)}</select>
-        <select className={control} aria-label="Owner status" value={reviewFilter} onChange={e=>{setReviewFilter(e.target.value);setOffset(0);}}>
+        <select className={control} aria-label="Owner status" disabled={bulkBusy} value={reviewFilter} onChange={e=>{clearSelection();setReviewFilter(e.target.value);setOffset(0);}}>
           <option value="">{tr('All owner states','Todos los estados de revisión')}</option>{['PENDING','CHANGES_REQUESTED','APPROVED_FOR_PREPARATION','REJECTED'].map(v=><option key={v} value={v}>{v.replaceAll('_',' ')}</option>)}</select>
-        {filing&&<input className={control} type="search" aria-label="Filter by campaign" placeholder={tr('Filter by campaign','Filtrar por campaña')} maxLength={100} value={campaignInput} onChange={e=>{setCampaignInput(e.target.value);if(!e.target.value){setCampaign('');setOffset(0);}}}/>}</form>
+        {filing&&<input className={control} type="search" aria-label="Filter by campaign" disabled={bulkBusy} placeholder={tr('Filter by campaign','Filtrar por campaña')} maxLength={100} value={campaignInput} onChange={e=>{setCampaignInput(e.target.value);if(!e.target.value){clearSelection();setCampaign('');setOffset(0);}}}/>}</form>
       {filing&&<div role="group" aria-label={tr('Bulk actions','Acciones en bloque')} className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-semibold">{bulk?tr(`Moving ${bulk.current} of ${bulk.total}…`,`Moviendo ${bulk.current} de ${bulk.total}…`):tr(`${checked.size} selected`,`${checked.size} seleccionadas`)}</span>
+        {approvalAvailable&&<>
+          <button type="button" className="min-h-11 rounded-lg border px-3 text-sm font-semibold" onClick={()=>void selectMatchingDrafts()} disabled={bulkBusy||!sends}>{selecting?tr('Selecting…','Seleccionando…'):tr('Select all matching drafts','Seleccionar todos los borradores')}</button>
+          <button type="button" className="min-h-11 rounded-lg border bg-[var(--gl-green)] px-3 text-sm font-semibold text-white" style={{background:'var(--gl-green)',color:'#fff'}} onClick={()=>void approveSelected()} disabled={bulkBusy||!sends||!currentApprovalRows.length}>{approvalBusy?tr('Approving…','Aprobando…'):tr('Approve selected for sending','Aprobar seleccionadas para enviar')}</button>
+        </>}
         {([['disregarded',X,tr('Disregard','Descartar')],['saved_for_later',Clock,tr('Save for later','Guardar para después')],['drafted',FileText,tr('Back to drafts','Volver a borradores')],['deleted',Trash2,tr('Delete','Papelera')]] as const)
-          .filter(([q])=>queue!==q).map(([q,Icon,label])=><button key={q} type="button" disabled={!checked.size||!!bulk} onClick={()=>void moveSelected(q)}
+          .filter(([q])=>queue!==q).map(([q,Icon,label])=><button key={q} type="button" disabled={!checked.size||bulkBusy||!!allDrafts} onClick={()=>void moveSelected(q)}
             className={'inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-sm font-semibold disabled:opacity-50 '+(q==='deleted'?'border-red-200 bg-red-50 text-red-700':q==='disregarded'?'border-[var(--gl-green)] bg-[var(--gl-green)] text-white':'border-[var(--gl-hairline)] bg-white text-[var(--gl-ink)]')}><Icon size={16} aria-hidden="true"/>{label}</button>)}
-        {checked.size>0&&!bulk&&<button type="button" className="inline-flex min-h-11 items-center gap-1 px-2 text-sm text-[var(--gl-ink-muted)]" onClick={()=>setChecked(new Set())}><Archive size={14} aria-hidden="true"/>{tr('Clear selection','Quitar selección')}</button>}
+        {checked.size>0&&!bulkBusy&&<button type="button" className="inline-flex min-h-11 items-center gap-1 px-2 text-sm text-[var(--gl-ink-muted)]" onClick={clearSelection}><Archive size={14} aria-hidden="true"/>{tr('Clear selection','Quitar selección')}</button>}
       </div>}
       {bulkMsg&&<p role="status" className="text-sm">{bulkMsg}</p>}
       <section className="overflow-hidden bg-[var(--gl-paper)]"><div className="flex items-center justify-between border-b border-[var(--gl-hairline)] p-4">
-        {filing&&<label className="mr-3 flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4" checked={allChecked} disabled={!pageIds.length||!!bulk} onChange={()=>setChecked(allChecked?new Set():new Set(pageIds))} aria-label={tr('Select all on this page','Seleccionar todas en esta página')}/></label>}
+        {filing&&<label className="mr-3 flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4" checked={allChecked} disabled={!pageIds.length||bulkBusy} onChange={()=>{setAllDrafts(null);setChecked(allChecked?new Set():new Set(pageIds));}} aria-label={tr('Select all on this page','Seleccionar todas en esta página')}/></label>}
         <h2 className="mr-auto text-sm font-semibold">{tr('Proposals','Propuestas')} · {loading?'…':items.length} {tr('on this page','en esta página')}</h2>
-        <div className="flex items-center gap-2 text-xs"><button className={iconButton} aria-label="Previous page" disabled={!offset||loading} onClick={()=>setOffset(offset-50)}><ChevronLeft size={16}/></button>{offset/50+1}
-        <button className={iconButton} aria-label="Next page" disabled={loading||!(list?.data?.has_more??items.length===50)} onClick={()=>setOffset(offset+50)}><ChevronRight size={16}/></button></div></div>
+        <div className="flex items-center gap-2 text-xs"><button className={iconButton} aria-label="Previous page" disabled={!offset||loading||bulkBusy} onClick={()=>{if(!allDrafts)clearSelection();setOffset(offset-50);}}><ChevronLeft size={16}/></button>{offset/50+1}
+        <button className={iconButton} aria-label="Next page" disabled={loading||bulkBusy||!(list?.data?.has_more??items.length===50)} onClick={()=>{if(!allDrafts)clearSelection();setOffset(offset+50);}}><ChevronRight size={16}/></button></div></div>
       <div id="marketing-queue" role="region" aria-label="Marketing proposal queue" className="max-h-[65dvh] divide-y divide-[var(--gl-hairline)] overflow-y-auto">
         {loading?<p role="status" className="p-4">Loading proposals…</p>:!error&&!items.length&&<p className="p-4">No matching proposals.</p>}
         {!error&&items.map(item=><div key={item.proposal_id} className={'flex items-start gap-1 '+(selected===item.proposal_id?'bg-[var(--gl-card-cream)]':'')}>
-          {filing&&<label className="flex min-h-11 min-w-11 items-center justify-center"><input type="checkbox" className="h-4 w-4" checked={checked.has(item.proposal_id)} disabled={!!bulk} onChange={()=>toggle(item.proposal_id)} aria-label={tr('Select ','Seleccionar ')+item.company.name}/></label>}
+          {filing&&<label className="flex min-h-11 min-w-11 items-center justify-center"><input type="checkbox" className="h-4 w-4" checked={checked.has(item.proposal_id)} disabled={bulkBusy} onChange={()=>toggle(item.proposal_id)} aria-label={tr('Select ','Seleccionar ')+item.company.name}/></label>}
           <button id={'marketing-row-'+item.proposal_id} aria-current={selected===item.proposal_id?'true':undefined} className="block min-w-0 flex-1 px-2 py-3 text-left hover:bg-[var(--gl-card-cream)]" onClick={()=>{lastRow.current=item.proposal_id;setInternalSelection(item.internal_only===true?item.proposal_id:'');queueScroll.current=document.getElementById('marketing-queue')?.scrollTop||0;choose(item.proposal_id);if(window.innerWidth<1024)window.scrollTo(0,0);}}>
           <span className="flex items-start justify-between gap-2"><strong className="min-w-0 break-words text-sm">{item.company.name}{item.from_dashboard_request&&<span title={tr('Requested from New proposals','Pedida desde Nuevas propuestas')} className="ml-2 inline-flex items-center rounded-full px-2 py-0.5 align-middle text-[10px] font-bold uppercase tracking-wide" style={{background:'var(--gl-green-soft)',color:'var(--gl-green-deep)'}}>{tr('New','Nueva')}</span>}</strong>{item.internal_only!==true&&<span className={badge}>{item.owner_review_status.replaceAll('_',' ')}</span>}</span>
           {item.email_subject&&<span className="mt-1 block line-clamp-2 text-sm">{item.email_subject}</span>}
@@ -204,7 +251,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
     {allowed&&caps&&<div className={selected?'':'hidden lg:block'}>
       {selected?<><button className="inline-flex min-h-11 items-center gap-2 text-sm font-medium lg:hidden" onClick={()=>choose('')}><ArrowLeft size={16}/>{tr('Back to proposals','Volver a propuestas')}</button>
       <article className={styles.root+' '+styles.detail} aria-label="Proposal">
-        <ProposalDetail key={selected+':'+refresh} token={token} id={selected} internalRow={selected===internalSelection} revision={revision} caps={caps} choose={r=>choose(selected,r)} refresh={()=>setRefresh(x=>x+1)}/>
+        <ProposalDetail key={selected+':'+refresh+':'+sendRefresh} token={token} id={selected} internalRow={selected===internalSelection} revision={revision} caps={caps} choose={r=>choose(selected,r)} refresh={()=>setRefresh(x=>x+1)}/>
       </article></>:<p className="p-6 text-sm text-[var(--gl-ink-muted)]">{tr('Select a proposal to view its email and PDF.','Selecciona una propuesta para ver su email y su PDF.')}</p>}
     </div>}
     </div>
