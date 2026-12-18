@@ -6,6 +6,7 @@ import {batchHash,batchList,batchRow,batchTurn} from './marketingBatch.ts';
 const uuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const readRoute = new RegExp(`^(capabilities|progress|sends|playbooks|requests|proposals|proposals/${uuid}(?:/history|/send|/revisions/[1-9][0-9]*(?:/(?:pdf|contact|email-preview))?)?)$`);
 const ownerRoute = new RegExp(`^proposals/${uuid}/owner-reviews$`);
+const manualEmailRoute = new RegExp(`^proposals/${uuid}/manual-email$`);
 const filingRoute = new RegExp(`^proposals/${uuid}/queue$`);
 const testSendRoute = new RegExp(`^proposals/${uuid}/test-send$`);
 const sendRoute = new RegExp(`^(proposals/${uuid}/(approve-send|cancel-send|send)|opt-outs|requests)$`);
@@ -25,7 +26,7 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
     const collection=path.length===1;
     const record=(path.length===2 || (path.length===3 && path[2]==='pdf')) && draftId.test(path[1]);
     if(!(method==='GET' && (options.agentDraftRead || options.ownerFiles) && (collection || record) || method==='POST' && options.ownerFiles && collection))return error(404,'Not found');
-  } else if (method === 'GET' ? !readRoute.test(route) : method === 'POST' ? !search && !ownerRoute.test(route) && !filingRoute.test(route) && !testSendRoute.test(route) && !sendRoute.test(route) : true) return error(404,'Not found');
+  } else if (method === 'GET' ? !readRoute.test(route) : method === 'POST' ? !search && !ownerRoute.test(route) && !manualEmailRoute.test(route) && !filingRoute.test(route) && !testSendRoute.test(route) && !sendRoute.test(route) : true) return error(404,'Not found');
   const authorization = request.headers.get('authorization');
   if (!authorization || !/^Bearer [A-Za-z0-9._~-]+$/.test(authorization)) return error(401,'Bearer authentication required');
   let origin:URL;
@@ -56,7 +57,7 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
   if(method === 'POST') {
     if(request.headers.get('origin') !== sameOrigin) return error(403,'Same-origin owner action required');
     if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json' || request.headers.has('content-encoding')) return error(415,'JSON required');
-    const limit=files?MAX_PACKET:16000;
+    const limit=files?MAX_PACKET:manualEmailRoute.test(route)?43000:16000;
     if(Number(request.headers.get('content-length') || 0) > limit) return error(413,'Request is too large');
     const bytes = await boundedBytes(request,limit).catch(()=>null);
     if(!bytes) return error(413,'Request is too large');
@@ -88,6 +89,13 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
           exactKeys(value,['value','reason'])&&typeof value.value==='string'&&value.value.length<=254&&typeof value.reason==='string'&&value.reason.length<=200;
         if(!value||!ok)return error(400,'Invalid send request');
         body=JSON.stringify(value);
+      }
+      else if(manualEmailRoute.test(route)){
+        if(!value || !exactKeys(value,['idempotency_key','expected_state_version','revision','content_sha256','subject','body']) ||
+          !new RegExp(`^${uuid}$`).test(value.idempotency_key) || !Number.isSafeInteger(value.expected_state_version) || value.expected_state_version<1 ||
+          !Number.isSafeInteger(value.revision) || value.revision<1 || !/^[a-f0-9]{64}$/.test(value.content_sha256) ||
+          typeof value.subject!=='string' || !value.subject.trim() || value.subject.length>200 || /[\r\n\t]/.test(value.subject) ||
+          typeof value.body!=='string' || !value.body.trim() || value.body.length>10000) return error(400,'Invalid email edit');
       }
       else if(filingRoute.test(route)){
         if(!value || !exactKeys(value,['expected_state_version','queue_state','campaign']) || !Number.isSafeInteger(value.expected_state_version) || value.expected_state_version<1 ||

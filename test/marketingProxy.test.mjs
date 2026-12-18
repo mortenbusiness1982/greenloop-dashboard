@@ -79,3 +79,16 @@ test('filing forwards only the exact owner operation; it has no send or approval
   for(const bad of [{...body,send_authorized:true},{...body,decision:'APPROVE'},{...body,expected_state_version:0},
     {...body,queue_state:'sent'},{...body,campaign:'x'.repeat(101)}])assert.equal((await post(bad)).status,400);
 });
+
+test('manual email edits are same-origin, bounded, and cannot include approval fields',async()=>{
+  const path=base+'/manual-email',body={idempotency_key:'11111111-1111-4111-8111-111111111111',revision:2,
+    expected_state_version:3,content_sha256:'a'.repeat(64),subject:'Asunto',body:'Hola.'};
+  const post=(data,from=origin,ok=false)=>proxyMarketing(new Request(origin+'/'+path,{method:'POST',
+    headers:{authorization:'Bearer fixture','content-type':'application/json',origin:from},body:JSON.stringify(data)}),
+    path.split('/'),{origin,enabled:true,fetcher:(url,init)=>{assert.ok(ok);assert.equal(url.href,origin+'/marketing/v1/'+path);
+      assert.deepEqual(JSON.parse(init.body),body);return Response.json({revision:3},{status:201});}});
+  assert.equal((await post(body,origin,true)).status,201);
+  assert.equal((await post(body,'https://other.invalid')).status,403);
+  for(const bad of [{...body,send_authorized:true},{...body,subject:'a\nb'},{...body,body:''},{...body,revision:0}])
+    assert.equal((await post(bad)).status,400);
+});

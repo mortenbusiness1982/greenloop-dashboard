@@ -28,8 +28,9 @@ export default function MarketingProposalEditor({token,detail,current,numbers,ch
   const content=current.content as Extract<MarketingRevision['content'],{internal_only:true}>;
   const id=detail.proposal_id,company=content.company.name,contact=content.contact;
   const [pane,setPane]=useState<Pane>('preview'),[busy,setBusy]=useState(''),[msg,setMsg]=useState(''),[note,setNote]=useState('');
+  const [editing,setEditing]=useState(false),[subject,setSubject]=useState(content.email?.subject||''),[message,setMessage]=useState(content.email?.body||'');
   const send=useSend(token,id,current.revision,es);
-  const alive=useRef(true);useEffect(()=>()=>{alive.current=false;},[]);
+  const alive=useRef(true);useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   const row=send.row,queue=detail.queue_state??'drafted';
   const who=row?.email?`${row.recipient_name||contact?.display_name||''} <${row.email}>`.trim():'';
   const sent=row?.status==='sent'||row?.status==='sending';
@@ -52,6 +53,15 @@ export default function MarketingProposalEditor({token,detail,current,numbers,ch
     try{await marketingRequest(token,`proposals/${id}/owner-reviews`,{signal:new AbortController().signal,body:{idempotency_key:crypto.randomUUID(),expected_state_version:detail.state_version,
       revision:current.revision,content_sha256:current.content_sha256,decision:'REQUEST_CHANGES',comments:note.trim()}});setNote('');refresh();}
     catch{if(alive.current)setMsg(L(es,'Not saved. Refresh and try again.','No se ha guardado. Actualiza e inténtalo de nuevo.'));}finally{if(alive.current)setBusy('');}};
+  const canEdit=current.revision===detail.revision && !row && ['drafted','saved_for_later'].includes(queue) && !!content.email?.subject && !!content.email?.body;
+  const saveEmail=async()=>{
+    setBusy('manual');setMsg('');
+    try{await marketingRequest(token,`proposals/${id}/manual-email`,{signal:new AbortController().signal,body:{
+      idempotency_key:crypto.randomUUID(),expected_state_version:detail.state_version,revision:current.revision,
+      content_sha256:current.content_sha256,subject:subject.trim(),body:message.trim()}});setEditing(false);refresh();}
+    catch{if(alive.current)setMsg(L(es,'Unable to save. Refresh and check the draft before trying again.','No se pudo guardar. Actualiza y comprueba el borrador antes de reintentar.'));}
+    finally{if(alive.current)setBusy('');}
+  };
   const openPdf=async()=>{const w=window.open('','_blank');setBusy('pdf');
     try{const bytes=await marketingPdf(token,`proposals/${id}/revisions/${current.revision}/pdf`,new AbortController().signal);
       await verifyLocalMarketingPdf(bytes,content.pdf.sha256);const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
@@ -61,7 +71,7 @@ export default function MarketingProposalEditor({token,detail,current,numbers,ch
   const tabs:[Pane,string][]=[['preview',L(es,'Preview','Vista previa')],['contact',L(es,'Contact','Contacto')],['message',L(es,'Message','Mensaje')],['research',L(es,'Research','Investigación')]];
   const recipientLine=row?.email?who:[contact?.display_name,contact?.decision_role].filter(Boolean).join(' · ')||L(es,'No verified contact','Sin contacto verificado');
   const pdfName=`GreenLoop Marketing - ${company}.pdf`;
-  const anyBusy=!!busy||!!send.busy;
+  const anyBusy=!!busy||!!send.busy||editing;
   return <div className="min-w-0">
     <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
       <div><div className="flex flex-wrap items-center gap-2"><h2 className="text-xl font-bold text-[var(--gl-ink)]">{company}</h2><WhenChip iso={current.created_at} es={es}/><span className="text-xs text-[var(--gl-ink-muted)]">v{current.revision}</span></div>
@@ -100,8 +110,18 @@ export default function MarketingProposalEditor({token,detail,current,numbers,ch
 
       <div hidden={pane!=='message'} className="space-y-4">
         <div className="rounded-xl bg-white p-4">
+          {editing?<div className="space-y-3">
+            <label className="block text-sm font-semibold">{L(es,'Subject','Asunto')}<input value={subject} onChange={e=>setSubject(e.target.value)} maxLength={200} disabled={!!busy} className="mt-1 w-full rounded-lg border px-3 py-2"/></label>
+            <label className="block text-sm font-semibold">{L(es,'Message','Mensaje')}<textarea value={message} onChange={e=>setMessage(e.target.value)} maxLength={10000} rows={14} disabled={!!busy} className="mt-1 w-full rounded-lg border px-3 py-2 font-normal"/></label>
+            <p className="text-sm">{L(es,'Saving creates a new draft version with the same PDF.','Al guardar se crea un nuevo borrador con el mismo PDF.')}</p>
+            <div className="flex flex-wrap gap-2"><Btn onClick={()=>void saveEmail()} disabled={!!busy||!canEdit||!subject.trim()||!message.trim()||(subject===content.email?.subject&&message===content.email?.body)} loading={busy==='manual'}>{L(es,'Save email','Guardar correo')}</Btn>
+            <Btn tone="neutral" onClick={()=>{setSubject(content.email?.subject||'');setMessage(content.email?.body||'');setEditing(false);}} disabled={!!busy}>{L(es,'Cancel','Cancelar')}</Btn></div>
+          </div>:<>
           {content.email?.subject&&<p className="mb-3 text-sm"><strong>{L(es,'Subject','Asunto')}:</strong> {content.email.subject}</p>}
           <div className="text-sm leading-6">{content.email?.body?<EmailText text={content.email.body}/>:<pre className="whitespace-pre-wrap">{content.email_text}</pre>}</div>
+          {canEdit&&<div className="mt-3"><Btn onClick={()=>setEditing(true)} disabled={anyBusy} tone="neutral">{L(es,'Edit email','Editar correo')}</Btn></div>}
+          {!sent&&row&&<p className="mt-3 text-sm">{L(es,'Cancel approval to edit this email.','Cancela la aprobación para editar este correo.')}</p>}
+          </>}
         </div>
         {!sent&&<div className="rounded-xl bg-white p-4"><label className="block"><span className="mb-1.5 block text-sm font-semibold text-[var(--gl-ink-soft)]">{L(es,'Ask for changes (the agent writes a new version)','Pedir cambios (el agente redacta una nueva versión)')}</span>
           <textarea value={note} maxLength={4000} rows={4} onChange={e=>setNote(e.target.value)} className="w-full rounded-xl border border-[var(--gl-hairline)] bg-white px-3 py-2 text-sm"/></label>
