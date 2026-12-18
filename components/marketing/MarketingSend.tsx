@@ -13,9 +13,19 @@ const reasons:Record<string,[string,string]>={
   DAILY_SEND_LIMIT:['Límite de 20 envíos por hoy alcanzado.','Daily limit of 20 sends reached.'],
   REVISION_CHANGED:['La propuesta ha cambiado. Apruébala de nuevo.','The proposal changed. Approve it again.'],
   RECIPIENT_UNKNOWN:['Esta propuesta no tiene un contacto verificado.','This proposal has no verified contact.'],
-  SEND_FAILED:['El envío ha fallado. No se ha enviado nada; puedes reintentarlo.','Sending failed. Nothing was sent; you can retry.'],
+  SEND_FAILED:['Entrega sin confirmar. Revisa el estado antes de continuar.','Delivery unconfirmed. Reconcile its status before continuing.'],
+  SEND_UNCERTAIN:['Entrega sin confirmar. No reintentes el envío.','Delivery unconfirmed. Do not retry the send.'],
+  DRAFT_NOT_APPROVABLE:['El borrador ya no está disponible para aprobar o enviar.','The draft is no longer eligible for approval or sending.'],
+  STALE_REVIEW_CONTEXT:['El borrador ha cambiado. Actualiza la lista.','The draft changed. Refresh the list.'],
 };
-export const sendError=(e:unknown,es:boolean)=>{const m=e instanceof Error?e.message:'';const k=Object.keys(reasons).find(k=>m.includes(k));return k?reasons[k][es?0:1]:(es?'No se ha podido confirmar. Actualiza e inténtalo de nuevo.':'Not confirmed. Refresh and try again.');};
+export const sendError=(e:unknown,es:boolean)=>{const m=e instanceof Error?e.message:'';const k=Object.keys(reasons).find(k=>m.includes(k));return k?reasons[k][es?0:1]:(es?'No se ha podido confirmar. Comprueba el estado antes de continuar.':'Not confirmed. Check its status before continuing.');};
+
+// Only known pre-delivery failures permit the next recipient to be attempted.
+export const canContinueAfterSendError=(e:unknown)=>e instanceof Error&&[
+  'COMPANY_ALREADY_CONTACTED','COMPANY_OPTED_OUT','OPTED_OUT','ALREADY_CONTACTED_BY_RECYCLING',
+  'REVISION_CHANGED','RECIPIENT_UNKNOWN','DRAFT_NOT_APPROVABLE','STALE_REVIEW_CONTEXT',
+  'ALREADY_SENT','NOT_READY_TO_SEND','CONFIRMATION_MISMATCH','RECIPIENT_NOT_COMPANY',
+].includes(e.message);
 
 export function useSend(token:string,proposalId:string,revision:number,es:boolean){
   const [row,setRow]=useState<SendRow|null>(null),[busy,setBusy]=useState(''),[msg,setMsg]=useState('');
@@ -27,7 +37,7 @@ export function useSend(token:string,proposalId:string,revision:number,es:boolea
   const act=async(name:string,route:string,body:object)=>{
     setBusy(name);setMsg('');
     try{const r=await marketingRequest<{send?:SendRow}>(token,route,{signal:new AbortController().signal,body});if(alive.current){if(r.send)setRow(r.send);else await load();}return true;}
-    catch(e){if(alive.current)setMsg(sendError(e,es));return false;}finally{if(alive.current)setBusy('');}
+    catch(e){if(alive.current){setMsg(sendError(e,es));if(name==='send')await load();}return false;}finally{if(alive.current)setBusy('');}
   };
   const stale=!!row && row.revision!==revision && ['awaiting_recipient','ready'].includes(row.status);
   const live=row && !stale && row.status!=='cancelled'?row:null;

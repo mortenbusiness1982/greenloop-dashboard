@@ -6,7 +6,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {Loader2,CheckCircle2,XCircle,Clock} from 'lucide-react';
 import {marketingRequest} from '@/lib/marketingApi';
 import MarketingNewRequest from './MarketingNewRequest';
-import {sendError} from './MarketingSend';
+import {sendError,canContinueAfterSendError} from './MarketingSend';
 import WhenChip from './WhenChip';
 
 type Prop={proposal_id:string;revision:number;state_version:number;queue_state:string;campaign:string|null;company:string|null;domain:string|null;email_subject:string|null;
@@ -15,7 +15,7 @@ type Req={request_id:string;sector:string;drafts:number;companies:string[];note:
   progress:{status:string;summary:string;items:{company:string;domain:string;step:string;note:string|null}[]}|null;proposals:Prop[]};
 const NAMES:Record<string,string>={'travel-agencies':'Agencias de viajes','ecommerce':'E-commerce','private-education':'Educación privada','furniture-home':'Muebles y hogar'};
 const ready=(p:Prop)=>p.send_status==='ready'&&p.send_revision===p.revision&&!!p.send_email;
-const sent=(p:Prop)=>p.send_status==='sent'||p.send_status==='sending';
+const sent=(p:Prop)=>p.send_status==='sent'||p.send_status==='sending'||p.send_status==='failed';
 const hidden=(p:Prop)=>p.queue_state==='disregarded'||p.queue_state==='deleted';
 const btn='inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-sm font-semibold disabled:opacity-50';
 const green={background:'var(--gl-green)',borderColor:'var(--gl-green)',color:'#fff'},red={background:'#dc2626',borderColor:'#dc2626',color:'#fff'},plain={background:'#fff',borderColor:'var(--gl-hairline)',color:'var(--gl-ink)'};
@@ -24,17 +24,18 @@ const time=(s:string)=>{try{return new Date(s).toLocaleString('es-ES',{day:'nume
 
 export default function MarketingNewProposals({token,es,selected,onOpen,refreshKey,onChanged}:{token:string;es:boolean;selected:string;onOpen:(id:string)=>void;refreshKey:number;onChanged:()=>void}){
   const [reqs,setReqs]=useState<Req[]|null>(null),[checked,setChecked]=useState<Set<string>>(new Set()),[showAll,setShowAll]=useState(false);
-  const [bulk,setBulk]=useState<null|{phase:'approving'|'waiting'|'confirm'|'sending'|'done';ids:string[];excluded:[string,string][];results:[string,string][];started:number}>(null);
+  const [bulk,setBulk]=useState<null|{phase:'approving'|'waiting'|'confirm'|'sending'|'done';ids:string[];excluded:[string,string][];results:[string,string][];started:number;targets?:Prop[]}>(null);
   const [msg,setMsg]=useState(''),[now,setNow]=useState(0),[kick,setKick]=useState(0);
-  const alive=useRef(true);useEffect(()=>()=>{alive.current=false;},[]);
+  const alive=useRef(true);useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+  const sendLock=useRef(false);
   const bulkRef=useRef(bulk);useEffect(()=>{bulkRef.current=bulk;},[bulk]);
   const fetchReqs=useCallback(async()=>{try{const r=await marketingRequest<{requests:Req[]}>(token,'requests',{signal:new AbortController().signal});return Array.isArray(r.requests)?r.requests:[];}catch{return null;}},[token]);
   // While waiting for verified emails: all ready -> one confirmation; after 6 minutes the missing ones are left out.
   const checkWaiting=useCallback((list:Req[])=>{const b=bulkRef.current;if(b?.phase!=='waiting')return;
     const ps=b.ids.map(id=>list.flatMap(r=>r.proposals).find(p=>p.proposal_id===id)).filter((p):p is Prop=>!!p);
-    if(ps.every(ready))setBulk({...b,phase:'confirm'});
-    else if(Date.now()-b.started>6*60000){const late=ps.filter(p=>!ready(p));
-      setBulk({...b,phase:'confirm',ids:b.ids.filter(id=>!late.some(p=>p.proposal_id===id)),excluded:[...b.excluded,...late.map(p=>[p.company||p.domain||'',es?'sin email verificado todavía':'no verified email yet'] as [string,string])]});}
+    if(ps.length===b.ids.length&&ps.every(ready))setBulk({...b,phase:'confirm',targets:ps.map(p=>({...p}))});
+    else if(Date.now()-b.started>6*60000){const late=ps.filter(p=>!ready(p)),targets=ps.filter(ready).map(p=>({...p}));
+      setBulk({...b,phase:'confirm',targets,ids:targets.map(p=>p.proposal_id),excluded:[...b.excluded,...late.map(p=>[p.company||p.domain||'',es?'sin email verificado todavía':'no verified email yet'] as [string,string])]});}
   },[es]);
   const load=useCallback(async()=>{const list=await fetchReqs();if(!alive.current)return;if(list){setReqs(list);setNow(Date.now());checkWaiting(list);}else setReqs(p=>p??[]);},[fetchReqs,checkWaiting]);
   // Poll: every 5 s while something is queued, running or waiting for emails; otherwise every 30 s.
@@ -56,20 +57,22 @@ export default function MarketingNewProposals({token,es,selected,onOpen,refreshK
     const ok:string[]=[],excluded:[string,string][]=[];
     for(const p of list){
       if(ready(p)){ok.push(p.proposal_id);continue;}
-      try{await marketingRequest(token,`proposals/${p.proposal_id}/approve-send`,{signal:new AbortController().signal,body:{revision:p.revision}});ok.push(p.proposal_id);}
+      try{await marketingRequest(token,`proposals/${p.proposal_id}/approve-send`,{signal:new AbortController().signal,body:{revision:p.revision,expected_state_version:p.state_version}});ok.push(p.proposal_id);}
       catch(e){excluded.push([p.company||p.domain||'',sendError(e,es)]);}
     }
     await load();
     setBulk({phase:ok.length?'waiting':'done',ids:ok,excluded,results:[],started:clock()});setKick(x=>x+1);
   };
   const confirmSend=async()=>{
-    if(!bulk)return;const ids=bulk.ids;setBulk(b=>b&&{...b,phase:'sending'});let results:[string,string][]=[];
-    for(const id of ids){const p=byId(id);if(!p||!p.send_email)continue;
-      try{await marketingRequest(token,`proposals/${id}/send`,{signal:new AbortController().signal,body:{revision:p.revision,confirm_email:p.send_email}});results=[...results,[p.company||'',es?'Enviada':'Sent']];}
-      catch(e){results=[...results,[p.company||'',sendError(e,es)]];}
+    if(!bulk?.targets?.length||sendLock.current)return;sendLock.current=true;const targets=bulk.targets;setBulk(b=>b&&{...b,phase:'sending'});let results:[string,string][]=[];
+    for(const [index,p] of targets.entries()){const id=p.proposal_id;
+      try{const r=await marketingRequest<{send:{proposal_id:string;revision:number;status:string}}>(token,`proposals/${id}/send`,{signal:new AbortController().signal,body:{revision:p.revision,confirm_email:p.send_email}});if(r.send?.proposal_id!==id||r.send.revision!==p.revision||r.send.status!=='sent')throw Error('Send not confirmed');results=[...results,[p.company||'',es?'Enviada':'Sent']];}
+      catch(e){results=[...results,[p.company||'',sendError(e,es)]];
+        if(!canContinueAfterSendError(e)){results=[...results,...targets.slice(index+1).map(p=>[p.company||'',es?'No intentada':'Not attempted'] as [string,string])];break;}
+      }
       const shown=results;if(alive.current)setBulk(b=>b&&{...b,results:shown});
     }
-    setChecked(new Set());await load();onChanged();const final=results;setBulk(b=>b&&{...b,phase:'done',results:final});
+    setChecked(new Set());await load();const final=results;setBulk(b=>b&&{...b,phase:'done',results:final});sendLock.current=false;
   };
   const discard=async()=>{
     const list=chosen;if(!list.length)return;
@@ -79,7 +82,7 @@ export default function MarketingNewProposals({token,es,selected,onOpen,refreshK
     setChecked(new Set());setMsg(failed?(es?`${failed} sin confirmar; actualiza.`:`${failed} not confirmed.`):'');await load();onChanged();
   };
 
-  const state=(p:Prop)=>sent(p)?[es?'Enviada':'Sent','bg-[var(--gl-green-soft)] text-[var(--gl-green-deep)]']:ready(p)?[es?'Lista para enviar':'Ready','bg-[var(--gl-green-soft)] text-[var(--gl-green-deep)]']
+  const state=(p:Prop)=>sent(p)?[p.send_status==='sent'?(es?'Enviada':'Sent'):(es?'Entrega sin confirmar':'Delivery unconfirmed'),'bg-[var(--gl-green-soft)] text-[var(--gl-green-deep)]']:ready(p)?[es?'Lista para enviar':'Ready','bg-[var(--gl-green-soft)] text-[var(--gl-green-deep)]']
     :p.send_status==='awaiting_recipient'?[es?'Buscando email':'Finding email','bg-[var(--gl-amber-soft)] text-[var(--gl-amber-ink)]']:p.send_status==='failed'?[es?'Envío fallido':'Send failed','bg-red-50 text-red-800']
     :hidden(p)?[es?'Descartada':'Discarded','bg-[var(--gl-card-cream)] text-[var(--gl-ink-muted)]']:[es?'Borrador':'Draft','bg-[var(--gl-card-cream)] text-[var(--gl-ink-soft)]'];
   const header=(r:Req)=>{
@@ -99,12 +102,12 @@ export default function MarketingNewProposals({token,es,selected,onOpen,refreshK
         {bulk.phase==='approving'?(es?'Aprobando…':'Approving…'):(es?`Añadiendo emails verificados… ${bulk.ids.map(byId).filter(p=>p&&ready(p)).length} de ${bulk.ids.length}`:`Attaching verified emails… ${bulk.ids.map(byId).filter(p=>p&&ready(p)).length} of ${bulk.ids.length}`)}</p>}
       {bulk&&(bulk.phase==='confirm'||bulk.phase==='sending'||bulk.phase==='done')&&<div className="space-y-2 text-sm">
         {bulk.phase==='confirm'&&<><p className="font-semibold">{es?`Confirmar envío de ${bulk.ids.length} propuestas desde morten@greenloopapp.com, con el PDF adjunto:`:`Confirm sending ${bulk.ids.length} proposals:`}</p>
-          <ul className="list-disc pl-5">{bulk.ids.map(byId).filter((p):p is Prop=>!!p).map(p=><li key={p.proposal_id}><strong>{p.company}</strong> · {p.contact_name} &lt;{p.send_email}&gt;</li>)}</ul></>}
+          <ul className="list-disc pl-5">{(bulk.targets||[]).map(p=><li key={p.proposal_id}><strong>{p.company}</strong> · {p.contact_name} &lt;{p.send_email}&gt; · {p.email_subject} · v{p.revision}</li>)}</ul></>}
         {bulk.results.length>0&&<ul className="pl-1">{bulk.results.map(([c,r],i)=><li key={i}>{c}: {r}</li>)}</ul>}
         {bulk.excluded.length>0&&<div><p className="text-[var(--gl-ink-muted)]">{es?'No se enviarán:':'Not sent:'}</p><ul className="pl-1">{bulk.excluded.map(([c,r],i)=><li key={i}>{c}: {r}</li>)}</ul></div>}
         <div className="flex gap-2">{bulk.phase==='confirm'&&bulk.ids.length>0&&<button type="button" className={btn} style={green} onClick={()=>void confirmSend()}>{es?`Enviar ${bulk.ids.length}`:`Send ${bulk.ids.length}`}</button>}
           {bulk.phase==='sending'?<span className="flex items-center gap-2"><Loader2 size={16} className="animate-spin" aria-hidden="true"/>{es?'Enviando…':'Sending…'}</span>
-            :<button type="button" className={btn} style={plain} onClick={()=>setBulk(null)}>{bulk.phase==='done'?(es?'Cerrar':'Close'):(es?'Cancelar':'Cancel')}</button>}</div>
+            :<button type="button" className={btn} style={plain} onClick={()=>{setBulk(null);if(bulk.phase==='done')onChanged();}}>{bulk.phase==='done'?(es?'Cerrar':'Close'):(es?'Cancelar':'Cancel')}</button>}</div>
         {bulk.phase==='confirm'&&<p className="text-xs text-[var(--gl-ink-muted)]">{es?'Si cancelas, quedan aprobadas en «Lista para enviar» y puedes enviarlas después.':'If you cancel, they stay approved.'}</p>}
       </div>}
     </div>}

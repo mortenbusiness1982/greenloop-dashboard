@@ -2,7 +2,7 @@
 // "Listos para enviar" and "Enviados" for the owner's proposals, from the send records (approve → email → send).
 import {useEffect,useRef,useState} from 'react';
 import {marketingRequest} from '@/lib/marketingApi';
-import {sendError} from './MarketingSend';
+import {sendError,canContinueAfterSendError} from './MarketingSend';
 
 type Row={proposal_id:string;revision:number;domain:string;company:string|null;contact_name:string|null;recipient_name:string|null;email:string|null;email_subject:string|null;status:string;sent_at:string|null;error:string|null};
 export const useSends=(token:string,refresh:number,enabled=true)=>{const [rows,setRows]=useState<Row[]|null>(null);
@@ -17,8 +17,8 @@ export const useSends=(token:string,refresh:number,enabled=true)=>{const [rows,s
   },[token,refresh,enabled]);
   return rows;
 };
-export const isReady=(r:Row)=>r.status==='awaiting_recipient'||r.status==='ready'||r.status==='failed';
-export const isSent=(r:Row)=>r.status==='sent'||r.status==='sending';
+export const isReady=(r:Row)=>r.status==='awaiting_recipient'||r.status==='ready';
+export const isSent=(r:Row)=>r.status==='sent'||r.status==='sending'||r.status==='failed';
 export default function MarketingSendsList({token,rows,mode,es,selected,onOpen,onChanged}:{token:string;rows:Row[]|null;mode:'ready'|'sent';es:boolean;selected:string;onOpen:(id:string)=>void;onChanged:()=>void}){
   const [checked,setChecked]=useState<Set<string>>(new Set()),[confirmation,setConfirmation]=useState<readonly Row[]|null>(null);
   const [results,setResults]=useState<{company:string;message:string}[]>([]),[busy,setBusy]=useState(false);
@@ -34,19 +34,25 @@ export default function MarketingSendsList({token,rows,mode,es,selected,onOpen,o
     running.current=true;setBusy(true);setResults([]);
     const done:{company:string;message:string}[]=[];
     try{
-      for(const row of confirmation){
+      for(const [index,row] of confirmation.entries()){
         try{
           const r=await marketingRequest<{send:{proposal_id:string;revision:number;status:string}}>(token,`proposals/${row.proposal_id}/send`,{signal:new AbortController().signal,body:{revision:row.revision,confirm_email:row.email}});
           if(r.send?.proposal_id!==row.proposal_id||r.send.revision!==row.revision||r.send.status!=='sent')throw Error('Send not confirmed');
           done.push({company:row.company||row.domain,message:tr('Sent','Enviada')});
-        }catch(e){done.push({company:row.company||row.domain,message:sendError(e,es)});}
+        }catch(e){
+          done.push({company:row.company||row.domain,message:sendError(e,es)});
+          if(!canContinueAfterSendError(e)){
+            for(const remaining of confirmation.slice(index+1))done.push({company:remaining.company||remaining.domain,message:tr('Not attempted','No intentada')});
+            setResults([...done]);break;
+          }
+        }
         setResults([...done]);
       }
     }finally{setConfirmation(null);setBusy(false);running.current=false;setChecked(new Set());onChanged();}
   };
   const list=(rows||[]).filter(mode==='ready'?isReady:isSent);
-  const label=(r:Row)=>r.status==='sent'||r.status==='sending'?(es?'Enviada ':'Sent ')+(r.sent_at?new Date(r.sent_at).toLocaleDateString(es?'es-ES':'en-GB'):'')
-    :r.status==='ready'?(es?'Lista para enviar':'Ready to send'):r.status==='failed'?(es?'Envío fallido':'Send failed'):(es?'Buscando email':'Finding email');
+  const label=(r:Row)=>r.status==='sent'?(es?'Enviada ':'Sent ')+(r.sent_at?new Date(r.sent_at).toLocaleDateString(es?'es-ES':'en-GB'):'')
+    :r.status==='sending'||r.status==='failed'?tr('Delivery unconfirmed','Entrega sin confirmar'):r.status==='ready'?(es?'Lista para enviar':'Ready to send'):r.status==='failed'?(es?'Envío fallido':'Send failed'):(es?'Buscando email':'Finding email');
   return <section className="overflow-hidden bg-[var(--gl-paper)]">
     <div className="border-b border-[var(--gl-hairline)] p-4 text-sm font-semibold">{mode==='ready'?(es?'Listas para enviar':'Ready to send'):(es?'Enviadas':'Sent')} · {rows?list.length:'…'}</div>
     {mode==='ready'&&<div className="space-y-2 border-b border-[var(--gl-hairline)] p-3">

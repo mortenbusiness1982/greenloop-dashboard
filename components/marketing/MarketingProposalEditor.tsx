@@ -33,8 +33,8 @@ export default function MarketingProposalEditor({token,detail,current,numbers,ch
   const alive=useRef(true);useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   const row=send.row,queue=detail.queue_state??'drafted';
   const who=row?.email?`${row.recipient_name||contact?.display_name||''} <${row.email}>`.trim():'';
-  const sent=row?.status==='sent'||row?.status==='sending';
-  const status=sent?[L(es,'Sent','Enviada'),'border-[var(--gl-green)]/25 bg-[var(--gl-green-soft)] text-[var(--gl-green-deep)]']
+  const sent=row?.status==='sent'||row?.status==='sending'||row?.status==='failed';
+  const status=sent?[row?.status==='sent'?L(es,'Sent','Enviada'):L(es,'Delivery unconfirmed','Entrega sin confirmar'),'border-[var(--gl-green)]/25 bg-[var(--gl-green-soft)] text-[var(--gl-green-deep)]']
     :row?.status==='ready'?[L(es,'Ready to send','Lista para enviar'),'border-[var(--gl-green)]/25 bg-[var(--gl-green-soft)] text-[var(--gl-green-deep)]']
     :row?.status==='awaiting_recipient'?[L(es,'Approved · finding email','Aprobada · buscando email'),'border-[var(--gl-amber)]/30 bg-[var(--gl-amber-soft)] text-[var(--gl-amber-ink)]']
     :row?.status==='failed'?[L(es,'Send failed','Envío fallido'),'border-red-200 bg-red-50 text-red-800']

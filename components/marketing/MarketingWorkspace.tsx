@@ -124,7 +124,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
   // Bulk filing uses the same per-proposal queue call as the detail view, one record at a time,
   // each bound to the state version shown in the list. Nothing is sent; internal drafts never go to Ready.
   const pageIds=items.map(i=>i.proposal_id);
-  const approvalEligible=(i:MarketingSummary)=>i.internal_only===true&&i.queue_state==='drafted'&&!(sends||[]).some(r=>
+  const approvalEligible=(i:MarketingSummary)=>i.internal_only===true&&i.queue_state==='drafted'&&i.owner_review_status==='PENDING'&&!(sends||[]).some(r=>
     r.proposal_id===i.proposal_id&&(isSent(r)||(r.revision===i.revision&&isReady(r))));
   const currentApprovalRows=(allDrafts||items).filter(i=>checked.has(i.proposal_id)&&approvalEligible(i));
   const approvalAvailable=owner&&queue==='drafted';
@@ -154,7 +154,7 @@ function SessionWorkspace({token,initialProposal='',initialRevision=0,ownerFiles
     try{
       for(const row of rows){
         try{
-          const r=await marketingRequest<{send:{proposal_id:string;revision:number;status:string}}>(token,`proposals/${row.proposal_id}/approve-send`,{signal:new AbortController().signal,body:{revision:row.revision}});
+          const r=await marketingRequest<{send:{proposal_id:string;revision:number;status:string}}>(token,`proposals/${row.proposal_id}/approve-send`,{signal:new AbortController().signal,body:{revision:row.revision,expected_state_version:row.state_version}});
           if(r.send?.proposal_id!==row.proposal_id||r.send.revision!==row.revision||!['ready','awaiting_recipient'].includes(r.send.status))throw Error('Approval not confirmed');
           approved++;
         }catch(e){failures.push(row.company.name+': '+sendError(e,language==='es'));}

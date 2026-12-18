@@ -31,6 +31,10 @@ test('send routes: same-origin only, exact bodies, forwarded unchanged',async()=
   assert.equal((await post(base+'/send',{revision:1,confirm_email:'a@b.es'},undefined,'https://evil.example')).status,403);
   assert.equal((await post(base+'/send',{revision:1,confirm_email:'a@b.es',to:'x@y.z'})).status,400);
   assert.equal((await post(base+'/approve-send',{revision:0})).status,400);
+  assert.equal((await post(base+'/approve-send',{revision:2,expected_state_version:0})).status,400);
+  assert.equal((await post(base+'/approve-send',{revision:2,expected_state_version:5},(url,init)=>{
+    assert.deepEqual(JSON.parse(init.body),{revision:2,expected_state_version:5});return Response.json({send:{status:'ready'}});
+  })).status,200);
   assert.equal((await post('opt-outs',{value:'b.es'})).status,400);
   assert.equal((await post('requests',{sector:'ecommerce',drafts:11,companies:[],note:''})).status,400);
   assert.equal((await post('requests',{sector:'ecommerce',drafts:2,companies:['a@b.es'],note:''})).status,400);

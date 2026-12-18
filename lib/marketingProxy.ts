@@ -82,7 +82,7 @@ export async function proxyMarketing(request:Request, path:string[], options:{en
         const rev=(v:unknown)=>Number.isSafeInteger(v) && (v as number)>=1 && (v as number)<=1000;
         const kind=route.endsWith('/approve-send')?'approve':route.endsWith('/cancel-send')?'cancel':route==='opt-outs'?'optout':route==='requests'?'request':'send';
         const text=(v:unknown,max:number)=>typeof v==='string'&&v.length<=max&&!/[\p{Cc}\p{Cf}@]/u.test(v);
-        const ok=kind==='approve'?exactKeys(value,['revision'])&&rev(value.revision):kind==='cancel'?exactKeys(value,[]):
+        const ok=kind==='approve'?(exactKeys(value,['revision'])||exactKeys(value,['revision','expected_state_version'])&&Number.isSafeInteger(value.expected_state_version)&&value.expected_state_version>=1)&&rev(value.revision):kind==='cancel'?exactKeys(value,[]):
           kind==='request'?exactKeys(value,['sector','drafts','companies','note'])&&typeof value.sector==='string'&&/^[a-z][a-z0-9-]{1,40}$/.test(value.sector)&&
             Number.isInteger(value.drafts)&&value.drafts>=1&&value.drafts<=10&&Array.isArray(value.companies)&&value.companies.length<=10&&value.companies.every((c:unknown)=>text(c,100))&&text(value.note,300):
           kind==='send'?exactKeys(value,['revision','confirm_email'])&&rev(value.revision)&&typeof value.confirm_email==='string'&&value.confirm_email.length<=254:
