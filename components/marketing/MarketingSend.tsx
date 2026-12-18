@@ -31,7 +31,7 @@ export function useSend(token:string,proposalId:string,revision:number,es:boolea
   };
   const stale=!!row && row.revision!==revision && ['awaiting_recipient','ready'].includes(row.status);
   const live=row && !stale && row.status!=='cancelled'?row:null;
-  return {row:live,busy,msg,setMsg,
+  return {row:live,staleApproval:stale,busy,msg,setMsg,
     approve:()=>act('approve',`proposals/${proposalId}/approve-send`,{revision}),
     cancel:()=>act('cancel',`proposals/${proposalId}/cancel-send`,{}),
     send:(who:string,company:string)=>{

@@ -53,7 +53,7 @@ export default function MarketingProposalEditor({token,detail,current,numbers,ch
     try{await marketingRequest(token,`proposals/${id}/owner-reviews`,{signal:new AbortController().signal,body:{idempotency_key:crypto.randomUUID(),expected_state_version:detail.state_version,
       revision:current.revision,content_sha256:current.content_sha256,decision:'REQUEST_CHANGES',comments:note.trim()}});setNote('');refresh();}
     catch{if(alive.current)setMsg(L(es,'Not saved. Refresh and try again.','No se ha guardado. Actualiza e inténtalo de nuevo.'));}finally{if(alive.current)setBusy('');}};
-  const canEdit=current.revision===detail.revision && !row && ['drafted','saved_for_later'].includes(queue) && !!content.email?.subject && !!content.email?.body;
+  const canEdit=current.revision===detail.revision && !row && !send.staleApproval && ['drafted','saved_for_later'].includes(queue) && !!content.email?.subject && !!content.email?.body;
   const saveEmail=async()=>{
     setBusy('manual');setMsg('');
     try{await marketingRequest(token,`proposals/${id}/manual-email`,{signal:new AbortController().signal,body:{
@@ -120,7 +120,7 @@ export default function MarketingProposalEditor({token,detail,current,numbers,ch
           {content.email?.subject&&<p className="mb-3 text-sm"><strong>{L(es,'Subject','Asunto')}:</strong> {content.email.subject}</p>}
           <div className="text-sm leading-6">{content.email?.body?<EmailText text={content.email.body}/>:<pre className="whitespace-pre-wrap">{content.email_text}</pre>}</div>
           {canEdit&&<div className="mt-3"><Btn onClick={()=>setEditing(true)} disabled={anyBusy} tone="neutral">{L(es,'Edit email','Editar correo')}</Btn></div>}
-          {!sent&&row&&<p className="mt-3 text-sm">{L(es,'Cancel approval to edit this email.','Cancela la aprobación para editar este correo.')}</p>}
+          {!sent&&(row||send.staleApproval)&&<p className="mt-3 text-sm">{L(es,'Cancel approval to edit this email.','Cancela la aprobación para editar este correo.')}</p>}
           </>}
         </div>
         {!sent&&<div className="rounded-xl bg-white p-4"><label className="block"><span className="mb-1.5 block text-sm font-semibold text-[var(--gl-ink-soft)]">{L(es,'Ask for changes (the agent writes a new version)','Pedir cambios (el agente redacta una nueva versión)')}</span>
@@ -140,8 +140,8 @@ export default function MarketingProposalEditor({token,detail,current,numbers,ch
       </div>
 
       <div className="grid grid-cols-2 gap-2 border-t border-[var(--gl-hairline)] pt-4 sm:flex sm:flex-wrap">
-        {!row&&!sent&&<Btn onClick={()=>void send.approve()} disabled={anyBusy||queue==='deleted'} loading={send.busy==='approve'}>{L(es,'Approve for sending','Aprobar para enviar')}</Btn>}
-        {row&&!sent&&<Btn onClick={()=>void send.cancel()} disabled={anyBusy} loading={send.busy==='cancel'} tone="neutral">{L(es,'Cancel approval','Cancelar aprobación')}</Btn>}
+        {!row&&!sent&&!send.staleApproval&&<Btn onClick={()=>void send.approve()} disabled={anyBusy||queue==='deleted'} loading={send.busy==='approve'}>{L(es,'Approve for sending','Aprobar para enviar')}</Btn>}
+        {(row||send.staleApproval)&&!sent&&<Btn onClick={()=>void send.cancel()} disabled={anyBusy} loading={send.busy==='cancel'} tone="neutral">{L(es,'Cancel approval','Cancelar aprobación')}</Btn>}
         {queue!=='saved_for_later'&&!sent&&<Btn onClick={()=>void move('saved_for_later')} disabled={anyBusy} loading={busy==='saved_for_later'} tone="neutral">{L(es,'Save for later','Guardar para después')}</Btn>}
         {queue!=='drafted'&&<Btn onClick={()=>void move('drafted')} disabled={anyBusy} loading={busy==='drafted'} tone="neutral">{L(es,'Back to drafts','Volver a borradores')}</Btn>}
         <Btn onClick={()=>void test()} disabled={anyBusy} loading={busy==='test'} tone="neutral">{L(es,'Send test','Enviar prueba')}</Btn>
